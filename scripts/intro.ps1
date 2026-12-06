@@ -107,7 +107,35 @@ function SpeedTest($i){$req=$null;$mbps=$null
   finally{if($req){$req.Abort()}}
   $mbps}
 
+# ---- Boot menu (GRUB-style): every entry is real; auto-boots the default after 5 s ----
+function BootMenu{
+  $items='Naknut Service - System Check','Naknut Service - System Check (no animation)','Exit to PowerShell'
+  $sel=0;$auto=$true;$t=50;$redraw=$true;$go=$false
+  $G=Fg @(170,170,170);$INV="$E[48;2;220;220;220m$E[38;2;0;0;0m";$bx=2;$bw=$w-4;$by=3;$bh=$h-11;$fy=$by+$bh+2
+  Out "$E[2J";$hd='NAKNUT BOOT  version 1.0';Out ((At (Mid $hd.Length) 1)+$G+$hd)
+  $o=(At $bx $by)+$G+[char]0x250C+($HZ*($bw-2))+[char]0x2510
+  for($y=$by+1;$y -lt $by+$bh;$y++){$o+=(At $bx $y)+[char]0x2502+(At ($bx+$bw-1) $y)+[char]0x2502}
+  $o+=(At $bx ($by+$bh))+[char]0x2514+($HZ*($bw-2))+[char]0x2518
+  $o+=(At ($bx+3) $fy)+"Use the $([char]0x2191) and $([char]0x2193) keys to select which entry is highlighted."
+  $o+=(At ($bx+3) ($fy+1))+'Press enter to boot the selected entry, or q to exit.';Out $o
+  while($true){
+    if($redraw){$o='';for($i=0;$i -lt $items.Count;$i++){$l=$(if($i -eq $sel){'*'}else{' '})+$items[$i];$l=$l.PadRight($bw-4)
+        $o+=(At ($bx+2) ($by+1+$i))+$(if($i -eq $sel){$INV+$l+"$E[0m"}else{$G+$l})};Out $o;$redraw=$false}
+    if($auto){if($t -le 0){break};Out ((At ($bx+3) ($fy+3))+$G+('The highlighted entry will be executed automatically in {0}s. ' -f [math]::Ceiling($t/10)));$t--}
+    if([Console]::KeyAvailable){$k=[Console]::ReadKey($true).Key
+      if($auto){$auto=$false;Out ((At 0 ($fy+3))+"$E[2K")}
+      if($k -eq 'UpArrow' -and $sel -gt 0){$sel--;$redraw=$true}
+      elseif($k -eq 'DownArrow' -and $sel -lt $items.Count-1){$sel++;$redraw=$true}
+      elseif($k -eq 'Enter'){$go=$true}
+      elseif($k -eq 'Q' -or $k -eq 'Escape'){$sel=$items.Count-1;$go=$true}}
+    if($go){break};Start-Sleep -m 100}
+  Out ("$E[0m$E[2J"+(At 2 1)+$G+"Booting '$($items[$sel])'");Start-Sleep -m 700;Out "$E[0m$E[2J"
+  $sel}
+
 # ================= 1. Logo =================
+if(-not $plain){$choice=BootMenu
+  if($choice -eq 2){try{[Console]::CursorVisible=$true}catch{};[Console]::OutputEncoding=$oe;return}
+  if($choice -eq 1){$script:fast=$true}}
 $top=2
 if($plain){
   foreach($wd in 'NAKNUT','SERVICE'){foreach($row in (Glyphs $wd)){foreach($k in $MAP.Keys){$row=$row.Replace([string]$k,[string]$MAP[$k])};Write-Host $row -f Cyan};Write-Host}
