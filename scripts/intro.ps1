@@ -1,5 +1,6 @@
-# Naknut Service: boot menu, boot log, logo show and a real, read-only pre-install system check.
-# The ESP32-S3 types one line that downloads and runs this file. Nothing on the PC is changed.
+# Naknut Service: boot menu, boot log, logo show, a real system check, then student-chosen setup
+# (tools via winget, Git identity, optional GitHub sign-in). The ESP32-S3 types one line that runs this file.
+# The check is read-only; the PC changes only after the student selects tools or enters a Git identity.
 # Keep this file pure ASCII: non-ASCII glyphs are built from [char] codes so download encoding can't break them.
 # PowerShell names are case-insensitive: never name a local $e, $w or $h (they would shadow $E, $w, $h).
 
@@ -109,7 +110,7 @@ function SoundStart { Tone 988 45; Tone 1319 60 }
 function SoundEnd($ready) { if ($ready) { Tone 1319 60; Tone 1568 60; Tone 2093 140 } else { Tone 523 120; Tone 392 220 } }
 function Phase($i, $name) {
   if ($plain) { return }
-  Put ((At 1 ($h - 1)) + (' ' * 24) + (At 1 ($h - 1)) + (Fg $VIOLET) + "[0$i/05]" + (Fg $MUTED) + "  $name")
+  Put ((At 1 ($h - 1)) + (' ' * 24) + (At 1 ($h - 1)) + (Fg $VIOLET) + "[0$i/08]" + (Fg $MUTED) + "  $name")
 }
 function Hint($msg) {
   if ($plain) { return }
@@ -346,6 +347,217 @@ function SpeedTest($i) {
   $mbps
 }
 
+# ================================ Setup: choose tools, identity, install, sign-in ================================
+# Label is the short name used in result rows (11 columns)
+$TOOLS = @(
+  @{ Name = 'Git';                Label = 'Git';        Id = 'Git.Git';                    Cmd = 'git';    Desc = 'version control, needed for class' }
+  @{ Name = 'Visual Studio Code'; Label = 'VS Code';    Id = 'Microsoft.VisualStudioCode'; Cmd = 'code';   Desc = 'code editor' }
+  @{ Name = 'Python 3.13';        Label = 'Python';     Id = 'Python.Python.3.13';         Cmd = 'python'; Desc = 'Python language + pip' }
+  @{ Name = 'GitHub CLI';         Label = 'GitHub CLI'; Id = 'GitHub.cli';                 Cmd = 'gh';     Desc = 'GitHub from the terminal' }
+  @{ Name = 'Node.js LTS';        Label = 'Node.js';    Id = 'OpenJS.NodeJS.LTS';          Cmd = 'node';   Desc = 'JavaScript runtime + npm' }
+)
+$RESET = "$E[0m"; $ROW_BG = "$E[48;2;30;41;59m"; $SQUARE = [char]0x25A0
+$script:lastInstall = ''
+
+function HasCommand($name) {
+  $c = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+  [bool]($c -and $c.Source -notlike '*\WindowsApps\*')   # the Microsoft Store 'python' stub is not Python
+}
+function RefreshPath { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
+function ClearArea($y0) { if ($plain) { return }; $o = ''; for ($y = $y0; $y -le $h - 2; $y++) { $o += (At 0 $y) + "$E[2K" }; Put $o }
+function Section($title, $y) { if ($plain) { Write-Host; Write-Host $title -f White } else { ClearArea $y; SectionRule $title $y } }
+# Pill stamps open from its center
+function Pill($y, $text, $bg) {
+  if ($plain) { return }
+  $pl = $text.Length; $px = CenterX $pl
+  for ($k = 2; $k -le $pl + 1; $k += 2) {
+    $a = [math]::Max(0, [int](($pl - $k) / 2))
+    Put ((At ($px + $a) $y) + "$E[48;2;${bg}m$E[38;2;255;255;255m" + $text.Substring($a, [math]::Min($k, $pl - $a)) + $RESET); Nap 18
+  }
+}
+function KeysHint($y, $pairs) {
+  $len = 0; $s = ''
+  for ($i = 0; $i -lt $pairs.Count; $i += 2) { $len += $pairs[$i].Length + $pairs[$i + 1].Length + 5; $s += (Fg $INK) + $pairs[$i] + ' ' + (Fg $DIM) + $pairs[$i + 1] + '    ' }
+  Put ((At 0 $y) + "$E[2K" + (At (CenterX ($len - 4)) $y) + $s)
+}
+function NextKey { while (-not [Console]::KeyAvailable) { Start-Sleep -m 40; Clock }; [Console]::ReadKey($true) }
+
+function ToolRow($i, $y, $isCur, $isDone, $isPick, $flash) {
+  $t = $TOOLS[$i]
+  if ($isDone) { $box = (Fg $GOOD) + "[$CHECK]"; $state = 'installed'; $sc = $GOOD }
+  elseif ($isPick) { $box = (Fg $(if ($flash) { $WHITE } else { $CYAN })) + "[$SQUARE]"; $state = 'will install'; $sc = $CYAN }
+  else { $box = (Fg $DIM) + '[ ]'; $state = ''; $sc = $DIM }
+  $bg = $(if ($isCur) { $ROW_BG } else { '' })
+  $mark = $(if ($isCur) { (Fg $CYAN) + [char]0x203A } else { ' ' })
+  Put ((At 0 $y) + "$E[2K" + (At ($rowX - 2) $y) + $bg + $mark + ' ' + $box + '  ' + (Fg $(if ($isCur) { $INK } else { $MUTED })) + $t.Name.PadRight(20) + (Fg $DIM) + $t.Desc.PadRight(36) + (Fg $sc) + $state.PadRight(13) + $RESET)
+}
+# Checklist after READY. Installed tools are shown as done and locked; Git is pre-selected.
+function ChooseTools($y0) {
+  $n = $TOOLS.Count
+  $done = @($TOOLS | ForEach-Object { HasCommand $_.Cmd })
+  $pick = @(for ($i = 0; $i -lt $n; $i++) { (-not $done[$i]) -and $TOOLS[$i].Id -eq 'Git.Git' })
+  if ($plain) {
+    for ($i = 0; $i -lt $n; $i++) {
+      if ($done[$i]) { Write-Host ('  [installed] ' + $TOOLS[$i].Name) -f Green; continue }
+      $answer = Read-Host ('  Install ' + $TOOLS[$i].Name + '? [' + $(if ($pick[$i]) { 'Y/n' } else { 'y/N' }) + ']')
+      if ($answer) { $pick[$i] = $answer -match '^[yY]' }
+    }
+  } else {
+    $cur = 0
+    for ($i = 0; $i -lt $n; $i++) { ToolRow $i ($y0 + $i) ($i -eq $cur) $done[$i] $pick[$i] $false; Nap 45 }
+    KeysHint ($y0 + $n + 1) @("$([char]0x2191)$([char]0x2193)", 'move', 'Space', 'select', 'Enter', 'continue', 'Esc', 'skip')
+    while ($true) {
+      $key = (NextKey).Key; $prev = $cur
+      if ($key -eq 'UpArrow') { $cur = ($cur - 1 + $n) % $n }
+      elseif ($key -eq 'DownArrow') { $cur = ($cur + 1) % $n }
+      elseif ($key -eq 'Spacebar' -and -not $done[$cur]) {
+        $pick[$cur] = -not $pick[$cur]
+        if ($pick[$cur]) { ToolRow $cur ($y0 + $cur) $true $false $true $true; Start-Sleep -m 90 }
+      }
+      elseif ($key -eq 'Enter') { break }
+      elseif ($key -eq 'Escape') { for ($i = 0; $i -lt $n; $i++) { $pick[$i] = $false }; break }
+      ToolRow $prev ($y0 + $prev) $false $done[$prev] $pick[$prev] $false
+      ToolRow $cur ($y0 + $cur) $true $done[$cur] $pick[$cur] $false
+    }
+    ToolRow $cur ($y0 + $cur) $false $done[$cur] $pick[$cur] $false
+  }
+  for ($i = 0; $i -lt $n; $i++) { if ($pick[$i]) { $TOOLS[$i] } }   # caller wraps in @()
+}
+
+function IsValid($kind, $v) { if ($kind -eq 'email') { $v -match '^[^@\s]+@[^@\s]+\.[^@\s]+$' } else { $v.Trim().Length -ge 2 } }
+# Rounded 3-row box; $color $null = gradient border (focused)
+function BoxText($x, $y, $bw, $label, $color) {
+  $rows = ([char]0x256D + ($HR * ($bw - 2)) + [char]0x256E), ([string][char]0x2502 + (' ' * ($bw - 2)) + [char]0x2502), ([char]0x2570 + ($HR * ($bw - 2)) + [char]0x256F)
+  $s = ''
+  for ($r = 0; $r -lt 3; $r++) {
+    $s += At $x ($y + $r)
+    for ($i = 0; $i -lt $bw; $i++) { $s += $(if ($color) { $color } else { Fg (Grad ($i / ($bw - 1))) }) + $rows[$r][$i] }
+  }
+  if ($label) { $s += (At ($x + 2) $y) + (Fg $INK) + " $label " }
+  $s
+}
+# Text field: box opens from the center, border glows while focused, cursor blinks, error shows under the field.
+# Returns the trimmed value, or $null when skipped with Esc (or left empty in text mode).
+function InputBox($y, $label, $hint, $err, $value, $kind) {
+  $v = [string]$value
+  if ($plain) {
+    while ($true) {
+      $answer = Read-Host ("  $label" + $(if ($v) { " [$v]" } else { '' }))
+      if (-not $answer) { $answer = $v }
+      if (-not $answer) { return $null }
+      if (IsValid $kind $answer) { return $answer.Trim() }
+      Write-Host "  $err" -f Yellow
+    }
+  }
+  $bw = 56; $bx = CenterX $bw; $inner = $bw - 4
+  for ($k = 4; $k -lt $bw; $k += 6) { Put (BoxText ($bx + [int](($bw - $k) / 2)) $y $k '' (Fg $DIM)); Nap 12 }
+  $state = 'edit'; $msg = $hint; $redraw = $true; $cursorOn = $true; $tick = [Environment]::TickCount
+  while ($true) {
+    if ($redraw) {
+      $border = $(if ($state -eq 'err') { Fg $BAD } elseif ($state -eq 'ok') { Fg $GOOD } else { $null })
+      Put ((BoxText $bx $y $bw $label $border) + (At 0 ($y + 3)) + "$E[2K" + (At ($bx + 2) ($y + 3)) + (Fg $(if ($state -eq 'err') { $BAD } else { $DIM })) + $msg)
+      $redraw = $false
+    }
+    $shown = $(if ($v.Length -gt $inner - 2) { $v.Substring($v.Length - ($inner - 2)) } else { $v })
+    $caret = $(if ($cursorOn) { (Fg $CYAN) + $BLOCK } else { ' ' })
+    Put ((At ($bx + 2) ($y + 1)) + (Fg $INK) + $shown + $caret + (' ' * [math]::Max(0, $inner - 1 - $shown.Length)))
+    if ($state -eq 'ok') { break }
+    if (-not [Console]::KeyAvailable) {
+      Start-Sleep -m 40; Clock
+      if ([Environment]::TickCount - $tick -ge 500) { $tick = [Environment]::TickCount; $cursorOn = -not $cursorOn }
+      continue
+    }
+    $key = [Console]::ReadKey($true); $cursorOn = $true; $tick = [Environment]::TickCount
+    if ($key.Key -eq 'Enter') {
+      if (IsValid $kind $v) { $state = 'ok'; $msg = ''; $cursorOn = $false } else { $state = 'err'; $msg = $err }
+      $redraw = $true; continue
+    }
+    if ($key.Key -eq 'Escape') { Put ((BoxText $bx $y $bw $label (Fg $DIM)) + (At ($bx + 2) ($y + 3)) + (Fg $DIM) + 'skipped'.PadRight($inner)); return $null }
+    if ($key.Key -eq 'Backspace') { if ($v.Length) { $v = $v.Substring(0, $v.Length - 1) } }
+    elseif ([int]$key.KeyChar -ge 32 -and $v.Length -lt 60) { $v += $key.KeyChar }
+    if ($state -eq 'err') { $state = 'edit'; $msg = $hint; $redraw = $true }
+  }
+  Put ((At ($bx + $bw - 3) ($y + 1)) + (Fg $GOOD) + $CHECK); Nap 250
+  $v.Trim()
+}
+
+# Two pill buttons; arrows/Tab switch, Y/N answer directly, Enter confirms, Esc = No
+function AskYesNo($y, $question) {
+  if ($plain) { $answer = Read-Host "  $question [Y/n]"; return (-not $answer -or $answer -match '^[yY]') }
+  Put (GradText $question $y)
+  $yes = $true; $confirmed = $false; $bx = CenterX 20
+  KeysHint ($y + 4) @("$([char]0x2190)$([char]0x2192)", 'choose', 'Enter', 'confirm')
+  while ($true) {
+    $on = "$E[48;2;139;92;246m$E[38;2;255;255;255m"; $off = $ROW_BG + (Fg $MUTED)
+    Put ((At $bx ($y + 2)) + $(if ($yes) { $on } else { $off }) + '   Yes   ' + $RESET + '   ' + $(if ($yes) { $off } else { $on }) + '   No   ' + $RESET)
+    if ($confirmed) { break }
+    $key = (NextKey).Key
+    if ($key -eq 'LeftArrow' -or $key -eq 'RightArrow' -or $key -eq 'Tab') { $yes = -not $yes }
+    elseif ($key -eq 'Y') { $yes = $true; $confirmed = $true }
+    elseif ($key -eq 'N' -or $key -eq 'Escape') { $yes = $false; $confirmed = $true }
+    elseif ($key -eq 'Enter') { $confirmed = $true }
+  }
+  Nap 150
+  $yes
+}
+
+function ReadShared($path) {
+  try { $fs = [IO.File]::Open($path, 'Open', 'Read', 'ReadWrite'); $sr = New-Object IO.StreamReader($fs); $text = $sr.ReadToEnd(); $sr.Close(); $text } catch { '' }
+}
+function Elapsed($ts) { '{0}:{1:00}' -f [math]::Floor($ts.TotalMinutes), $ts.Seconds }
+function ToBytes($num, $unit) { [double]$num * @{ KB = 1KB; MB = 1MB; GB = 1GB }[$unit] }
+# winget runs hidden with its output in a log; the log becomes the live status (resolving / downloading x% / installing)
+function InstallTool($i, $tool) {
+  $y = $rowY + $i
+  $log = Join-Path $env:TEMP ('naknut-' + $tool.Id + '.log')
+  $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c winget install --id ' + $tool.Id + ' -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity > "' + $log + '" 2>&1')
+  $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+  $proc = [Diagnostics.Process]::Start($psi)
+  $sw = [Diagnostics.Stopwatch]::StartNew(); $k = 0
+  if ($plain) { Write-Host ('  Installing ' + $tool.Name + ' ...') -f Cyan }
+  while (-not $proc.HasExited) {
+    if (-not $plain) {
+      $text = ReadShared $log; $frac = $null; $status = 'resolving...'
+      if ($text -match 'Starting package install') { $status = 'installing...' }
+      elseif ($text -match 'Downloading') {
+        $status = 'downloading...'
+        $m = [regex]::Matches($text, '([\d.]+)\s*(KB|MB|GB)\s*/\s*([\d.]+)\s*(KB|MB|GB)')
+        if ($m.Count) {
+          $g = $m[$m.Count - 1].Groups
+          $frac = [math]::Min(1, (ToBytes $g[1].Value $g[2].Value) / [math]::Max(1, (ToBytes $g[3].Value $g[4].Value)))
+          $status = 'downloading {0,3:0}%' -f ($frac * 100)
+        }
+      }
+      $bar = $(if ($null -ne $frac) { Bar $frac 14 $BAR_COLORS } else { ' ' * 14 })
+      Put ((At $rowX $y) + (Fg $CYAN) + $SPIN[$k % 10] + '  ' + (Fg $INK) + $tool.Label.PadRight(11) + (Fg $MUTED) + $status.PadRight(18) + $bar + '  ' + (Fg $DIM) + (Elapsed $sw.Elapsed))
+      $k++
+    }
+    Start-Sleep -m 120; Clock
+  }
+  $code = $proc.ExitCode
+  $ok = $code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135   # 0x8A15002B no upgrade, 0x8A150061 already installed
+  $script:lastInstall = $(if ($code -eq 0) { 'installed' } elseif ($ok) { 'already installed' } else { 'failed (exit 0x{0:X8}), log in %TEMP%' -f $code }) + '  ' + (Elapsed $sw.Elapsed)
+  Row $i $(if ($ok) { 'ok' } else { 'fail' }) $tool.Label $script:lastInstall
+  $ok
+}
+# Hands the console to the sign-in flow (browser + one-time code); gh when installed, else Git Credential Manager
+function SignIn {
+  if (-not $plain) { Put ($RESET + (At 0 ($rowY + 5))) }
+  try { [Console]::CursorVisible = $true } catch {}
+  # Start-Process keeps the real console (a captured call would hide the one-time code and break the prompts)
+  if (HasCommand 'gh') { $p = Start-Process gh -ArgumentList 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web' -NoNewWindow -Wait -PassThru }
+  else { $p = Start-Process git -ArgumentList 'credential-manager', 'github', 'login' -NoNewWindow -Wait -PassThru }
+  $ok = $p.ExitCode -eq 0
+  try { [Console]::CursorVisible = $false } catch {}
+  $ok
+}
+# Repaint the header after something else (the sign-in flow) printed to the console
+function RedrawHeader {
+  if ($plain) { return }
+  Put ("$E[2J" + (At 1 0) + (Fg $CYAN) + $DIAMOND + (Fg $INK) + ' NAKNUT SERVICE' + (LogoText $L1 0) + (LogoText $L2 0) + (GradText $tagline ($top + $tagDy)))
+  $script:sec = -1
+}
+
 # ================================ Boot menu + boot log ================================
 # GRUB-style; every entry is real; the default boots after 3 s without input
 $script:entry = 'Naknut Service - System Check'
@@ -535,15 +747,70 @@ if ($plain) {
   Shine $Ls
   if ($issues) { $pill = "   $DOT  ATTENTION   "; $bg = '180;83;9'; $msg = 'Fix before installing: ' + ($issues -join ', ') }
   else { $pill = "   $DOT  READY   "; $bg = '22;163;74'; $msg = 'This PC is ready for installation.' }
-  # Pill stamps open from its center
-  $pl = $pill.Length; $px = CenterX $pl
-  for ($k = 2; $k -le $pl + 1; $k += 2) {
-    $a = [math]::Max(0, [int](($pl - $k) / 2))
-    Put ((At ($px + $a) ($rowY + $pillDy)) + "$E[48;2;${bg}m$E[38;2;255;255;255m" + $pill.Substring($a, [math]::Min($k, $pl - $a)) + "$E[0m"); Wait 18
-  }
+  Pill ($rowY + $pillDy) $pill $bg
   SoundEnd (-not $issues)
   if ($issues) { Put ((At (CenterX $msg.Length) ($rowY + $pillDy + 1)) + (Fg $WARN) + $msg) } else { Put (GradText $msg ($rowY + $pillDy + 1)) }
   Put ((At (CenterX $note.Length) ($rowY + $pillDy + 2)) + (Fg $DIM) + $note)
+}
+
+# ================================ 6-8. Setup ================================
+$summary = @()
+$canSetup = -not ($issues -contains 'no internet' -or $issues -contains 'winget missing')
+if ($canSetup) {
+  Nap 1500
+  $sectionY = $top + $ruleDy
+  $rowY = $sectionY + 1
+
+  Phase 6 'SETUP'; Hint ''
+  Section 'SETUP' $sectionY
+  $chosen = @(ChooseTools $rowY)
+
+  $gitName = $null; $gitEmail = $null
+  if (($chosen | Where-Object { $_.Id -eq 'Git.Git' }) -or (HasCommand 'git')) {
+    Section 'GIT IDENTITY' $sectionY
+    $preName = ''; $preEmail = ''
+    if (HasCommand 'git') { $preName = [string](& git config --global user.name); $preEmail = [string](& git config --global user.email) }
+    $gitName = InputBox ($sectionY + 2) 'Your name' 'Shown on every commit you make' 'Please enter at least 2 characters.' $preName 'name'
+    if ($null -ne $gitName) { $gitEmail = InputBox ($sectionY + 7) 'Your email' 'Use the email of your GitHub account' "That doesn't look like an email address." $preEmail 'email' }
+  }
+
+  if ($chosen.Count) {
+    Phase 7 'INSTALL'
+    Section 'INSTALL' $sectionY
+    if (-not $plain) { Put ((At $rowX ($rowY + $chosen.Count + 1)) + (Fg $WARN) + '!' + (Fg $MUTED) + '  Windows may ask for permission - click Yes to continue.') }
+    for ($i = 0; $i -lt $chosen.Count; $i++) {
+      $ok = InstallTool $i $chosen[$i]
+      $summary += , @($(if ($ok) { 'ok' } else { 'fail' }), $chosen[$i].Label, $script:lastInstall)
+    }
+    RefreshPath   # new tools are on PATH for the rest of this session
+  }
+
+  if ($gitName -and $gitEmail) {
+    if (HasCommand 'git') {
+      & git config --global user.name $gitName
+      & git config --global user.email $gitEmail
+      $summary += , @($(if ($LASTEXITCODE -eq 0) { 'ok' } else { 'fail' }), 'Identity', "$gitName <$gitEmail>")
+    } else { $summary += , @('fail', 'Identity', 'not saved - Git is not installed') }
+  }
+
+  if ((HasCommand 'gh') -or (HasCommand 'git')) {
+    Section 'GITHUB' $sectionY
+    if (AskYesNo ($sectionY + 2) 'Sign in to GitHub now?') {
+      $signedIn = SignIn
+      RedrawHeader
+      $summary += , @($(if ($signedIn) { 'ok' } else { 'warn' }), 'GitHub', $(if ($signedIn) { 'signed in' } else { 'not signed in - you will be asked on your first git push' }))
+    } else { $summary += , @('warn', 'GitHub', 'skipped - you will be asked on your first git push') }
+  }
+
+  Phase 8 'DONE'
+  Section 'SUMMARY' $sectionY
+  if (-not $summary.Count) { $summary = , @('ok', 'Setup', 'nothing selected') }
+  for ($i = 0; $i -lt $summary.Count; $i++) { Row $i $summary[$i][0] $summary[$i][1] $summary[$i][2] }
+  $failed = @($summary | Where-Object { $_[0] -eq 'fail' }).Count
+  $pillY = $rowY + $summary.Count + 1
+  if ($plain) { Write-Host; Write-Host $(if ($failed) { 'Finished with errors.' } else { 'All set.' }) -f $(if ($failed) { 'Yellow' } else { 'Green' }) }
+  elseif ($failed) { Pill $pillY "   $DOT  FINISHED WITH ERRORS   " '180;83;9' }
+  else { Pill $pillY "   $DOT  ALL SET   " '22;163;74' }
 }
 
 # ================================ Exit ================================
