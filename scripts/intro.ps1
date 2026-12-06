@@ -46,6 +46,8 @@ function Grad($t){if($t -lt 0){$t=0};if($t -gt 1){$t=1};if($t -lt .5){Mix $S0 $S
 function Fg($c){"$E[38;2;$($c[0]);$($c[1]);$($c[2])m"}
 function At($x,$y){"$E[$($y+1);$($x+1)H"}
 function Out($s){[Console]::Write($s)}
+# NOTE: PowerShell variable names are case-insensitive - never name a local $e, $w or $h (they shadow $E, $w, $h)
+function P($ms){if(-not $script:fast){Start-Sleep -m $ms}}   # sleep that never consumes a key (used in the menu)
 function Mid($len){[math]::Max(0,[int](($w-$len)/2))}
 $SP=0x280B,0x2819,0x2839,0x2838,0x283C,0x2834,0x2826,0x2827,0x2807,0x280F|ForEach-Object{[char]$_}
 $P8=0x258F,0x258E,0x258D,0x258C,0x258B,0x258A,0x2589|ForEach-Object{[char]$_}
@@ -83,7 +85,7 @@ function Build($Ls){$B=@{};$max=0;$rnd=New-Object Random
       $base=$n*9+$L.LI[$x]*3;$s=if($ch -eq '#'){$base+$rnd.Next(8)}else{$base+7+$rnd.Next(5)}
       if($s -gt $max){$max=$s};$B[$s]+=,@($n,$x,$r)}}}
   for($f=0;$f -le $max+4;$f++){$o=''
-    for($d=0;$d -le 4;$d++){$k=$f-$d;if($B.ContainsKey($k)){foreach($e in $B[$k]){$L=$Ls[$e[0]];$o+=(At ($L.X+$e[1]) ($L.Y+$e[2]))+(Cell $L.G[$e[2]][$e[1]] ($e[1]/($L.W-1)) (1-$d/4))}}}
+    for($d=0;$d -le 4;$d++){$k=$f-$d;if($B.ContainsKey($k)){foreach($ev in $B[$k]){$L=$Ls[$ev[0]];$o+=(At ($L.X+$ev[1]) ($L.Y+$ev[2]))+(Cell $L.G[$ev[2]][$ev[1]] ($ev[1]/($L.W-1)) (1-$d/4))}}}
     Out $o;Z 18}}
 # Glitch: a few rows jump sideways with shifted hue for 4 frames, then snap back
 function Glitch($Ls){$rnd=New-Object Random
@@ -99,7 +101,7 @@ function Shine($Ls){$x0=[math]::Min($Ls[0].X,$Ls[1].X);$x1=[math]::Max($Ls[0].X+
     Out $o;Z 10}}
 # Slide logo + tagline up to the header position, two rows per frame
 function SlideUp($Ls,$to,$tag){while($Ls[0].Y -gt $to){$old=$Ls[0].Y;$ny=[math]::Max($to,$old-2);$o=''
-    for($y=$ny;$y -le $old+$tagDy;$y++){$o+=(At 0 $y)+"$E[2K"};$Ls[0].Y=$ny;$Ls[1].Y=$ny+$gap
+    for($y=$ny;$y -le $old+$tagDy+1;$y++){$o+=(At 0 $y)+"$E[2K"};$Ls[0].Y=$ny;$Ls[1].Y=$ny+$gap
     $o+=(DrawS $Ls[0] 0)+(DrawS $Ls[1] 0)+(TagS $tag ($ny+$tagDy));Out $o;Z 20}}
 
 # ---- Check rows:  icon  LABEL  value (40)  [bar 14] right ----
@@ -115,9 +117,11 @@ function Pending($i,$label){if($plain){return};Out ((At $rx ($ry+$i))+(Fg $S0)+$
 function Row($i,$st,$label,$val,$frac,$right){
   if($plain){$tg='[FAIL]';$c='Red';if($st -eq 'ok'){$tg='[ OK ]';$c='Green'}elseif($st -eq 'warn'){$tg='[WARN]';$c='Yellow'}
     Write-Host ('  {0}  {1}{2}  {3}' -f $tg,$label.PadRight(11),$val,$right) -f $c;return}
-  $y=$ry+$i;$v=Fit $val 40
-  for($k=4;$k -ge 0;$k--){Out ((At 0 $y)+"$E[2K"+(At ($rx+$k*4) $y)+(Fg $S0)+$SP[$k]+'  '+(Fg (Mix $MUT $DIM ($k/4)))+$label.PadRight(11)+(Fg (Mix $TXT $DIM ($k/4)))+$v);Z 14}
-  if($null -ne $frac){for($k=1;$k -le 8;$k++){Out ((At ($rx+56) $y)+(Bar ($frac*$k/8) 14 $BC)+' '+(Fg $MUT)+$right);Z 12}}
+  $y=$ry+$i;$v=Fit $val $(if($null -eq $frac){56}else{40});$pct=$null;if($right -match '^\s*(\d+)%$'){$pct=[double]$Matches[1]}
+  $sl=[math]::Max(0,[math]::Min(16,$w-1-($rx+14+$v.Length)))   # slide distance that never wraps past the window edge
+  for($k=4;$k -ge 0;$k--){Out ((At 0 $y)+"$E[2K"+(At ($rx+[int]($k*$sl/4)) $y)+(Fg $S0)+$SP[$k]+'  '+(Fg (Mix $MUT $DIM ($k/4)))+$label.PadRight(11)+(Fg (Mix $TXT $DIM ($k/4)))+$v);Z 14}
+  if($null -ne $frac){for($k=1;$k -le 8;$k++){$rt=$(if($null -ne $pct){'{0,3:0}%' -f ($pct*$k/8)}else{$right});Out ((At ($rx+56) $y)+(Bar ($frac*$k/8) 14 $BC)+' '+(Fg $MUT)+$rt);Z 12}}
+  Out ((At $rx $y)+(Fg $WH)+$(if($st -eq 'ok'){$CHK}elseif($st -eq 'warn'){'!'}else{$CROSS}));Z 35
   Out ((At $rx $y)+(Icon $st));if($st -eq 'ok'){SndOk}elseif($st -eq 'warn'){SndWarn}else{SndFail};Z 50}
 function Live($i,$val,$frac){Out ((At ($rx+14) ($ry+$i))+(Fg $TXT)+(Fit $val 40)+'  '+(Bar $frac 14 $BC))}
 
@@ -145,12 +149,14 @@ function BootMenu{
   $items='Naknut Service - System Check','Naknut Service - System Check (no animation)','Exit to PowerShell'
   $sel=0;$auto=$true;$t=50;$redraw=$true;$go=$false
   $G=Fg @(170,170,170);$INV="$E[48;2;220;220;220m$E[38;2;0;0;0m";$bx=2;$bw=$w-4;$by=3;$bh=$h-11;$fy=$by+$bh+2
-  Out "$E[2J";$hd='NAKNUT BOOT  version 1.0';Out ((At (Mid $hd.Length) 1)+$G+$hd)
-  $o=(At $bx $by)+$G+[char]0x250C+($HZ*($bw-2))+[char]0x2510
-  for($y=$by+1;$y -lt $by+$bh;$y++){$o+=(At $bx $y)+[char]0x2502+(At ($bx+$bw-1) $y)+[char]0x2502}
-  $o+=(At $bx ($by+$bh))+[char]0x2514+($HZ*($bw-2))+[char]0x2518
-  $o+=(At ($bx+3) $fy)+"Use the $([char]0x2191) and $([char]0x2193) keys to select which entry is highlighted."
-  $o+=(At ($bx+3) ($fy+1))+'Press enter to boot the selected entry, or q to exit.';Out $o
+  Out "$E[2J";$hd='NAKNUT BOOT  version 1.0';$hx=Mid $hd.Length
+  for($i=1;$i -le $hd.Length;$i++){Out ((At $hx 1)+$G+$hd.Substring(0,$i));P 12}
+  $bt=[char]0x250C+($HZ*($bw-2))+[char]0x2510;$bb=[char]0x2514+($HZ*($bw-2))+[char]0x2518
+  for($i=0;$i -lt $bw;$i+=6){$n=[math]::Min(6,$bw-$i);Out ((At ($bx+$i) $by)+$G+$bt.Substring($i,$n)+(At ($bx+$bw-$i-$n) ($by+$bh))+$bb.Substring($bw-$i-$n,$n));P 6}
+  for($y=$by+1;$y -lt $by+$bh;$y++){Out ((At $bx $y)+$G+[char]0x2502+(At ($bx+$bw-1) ($by+$bh-($y-$by)))+[char]0x2502);P 8}
+  foreach($ln in @("Use the $([char]0x2191) and $([char]0x2193) keys to select which entry is highlighted.",'Press enter to boot the selected entry, or q to exit.')){
+    for($i=4;$i -le $ln.Length+3;$i+=4){Out ((At ($bx+3) $fy)+$G+$ln.Substring(0,[math]::Min($i,$ln.Length)));P 6};$fy++}
+  $fy-=2
   while($true){
     if($redraw){$o='';for($i=0;$i -lt $items.Count;$i++){$l=$(if($i -eq $sel){'*'}else{' '})+$items[$i];$l=$l.PadRight($bw-4)
         $o+=(At ($bx+2) ($by+1+$i))+$(if($i -eq $sel){$INV+$l+"$E[0m"}else{$G+$l})};Out $o;$redraw=$false}
@@ -168,12 +174,17 @@ function BootMenu{
 # ---- Boot log (systemd-style): every line reports something this script really did or read ----
 $script:ly=1
 function Log($st,$msg){if($plain){return};$tg='  OK  ';$c=$OK;if($st -eq 'info'){$tg=' INFO ';$c=$S0}elseif($st -eq 'warn'){$tg=' WARN ';$c=$WARN}
-  Out ((At 1 $script:ly)+(Fg $DIM)+('[{0,10:0.000000}] ' -f $sw0.Elapsed.TotalSeconds)+'['+(Fg $c)+$tg+(Fg $DIM)+'] '+(Fg $TXT)+$msg);$script:ly++;Z 60}
+  $pre=(At 1 $script:ly)+(Fg $DIM)+('[{0,10:0.000000}] ' -f $sw0.Elapsed.TotalSeconds)
+  for($i=0;$i -lt $msg.Length;$i+=5){Out ($pre+'['+(Fg $S0)+'  '+$SP[($i/5)%10]+'   '+(Fg $DIM)+'] '+(Fg $TXT)+$msg.Substring(0,[math]::Min($msg.Length,$i+5)));Z 9}
+  Out ($pre+'['+(Fg $c)+$tg+(Fg $DIM)+'] '+(Fg $TXT)+$msg);$script:ly++;Z 45}
 
 # ================= 0. Boot =================
 if(-not $plain){$choice=BootMenu
   if($choice -eq 2){try{[Console]::CursorVisible=$true}catch{};[Console]::OutputEncoding=$oe;return}
   if($choice -eq 1){$script:fast=$true}}
+if(-not $plain){$cy=[int]($h/2);$m=[int]($w/2);Out ((At $m $cy)+(Fg $WH)+[char]0x2022);Z 140
+  for($k=1;$k -le $m;$k+=[math]::Max(2,[int]($m/10))){Out ((At ($m-$k) $cy)+(Fg $WH)+($HZ*(2*$k)));Z 16}
+  foreach($c in @(@(170,200,255),@(90,110,160),@(40,50,80))){Out ((At 0 $cy)+(Fg $c)+($HZ*($w-1)));Z 40};Out ((At 0 $cy)+"$E[2K")}
 Phase 1 'BOOT'
 Log info "Booting '$script:entry'"
 Log ok "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
@@ -201,7 +212,9 @@ if($plain){
   foreach($k in .5,.25,0){$o='';$m=[int]($w/2);for($x=0;$x -lt $w-1;$x++){$o+=(At $x ($yc+$tagDy))+$(if($k -gt 0){(Fg (Mix $TRK (Grad ($x/$w)) $k))+$HZ}else{' '})};Out $o;Z 40}
   Glitch $Ls
   Shine $Ls
-  Out (TagS $tag ($yc+$tagDy));Z 500
+  Out (TagS $tag ($yc+$tagDy));$uw=$tag.Length+6;$ux=Mid $uw
+  for($k=0;$k -le [int]($uw/2);$k+=2){$o='';foreach($x in ($ux+[int]($uw/2)-$k),($ux+[int]($uw/2)+$k)){$o+=(At $x ($yc+$tagDy+1))+(Fg (Mix $TRK (Grad (($x-$ux)/$uw)) .7))+$HZ};Out $o;Z 10}
+  Z 450
   SlideUp $Ls $top $tag
   Out ((At 1 0)+(Fg $S0)+$DIA+(Fg $TXT)+' NAKNUT SERVICE')
   # Section rule draws left to right with a bright head
@@ -260,7 +273,8 @@ if($plain){
 }else{
   foreach($g in .3,.6,.3,0){Out ((DrawS $L1 $g)+(DrawS $L2 $g));Z 40}
   if($issues){$pill="   $DOT  ATTENTION   ";$bg='180;83;9';$msg='Fix before installing: '+($issues -join ', ')}else{$pill="   $DOT  READY   ";$bg='22;163;74';$msg='This PC is ready for installation.'}
-  Out ((At (Mid $pill.Length) ($ry+$vDy))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill+"$E[0m")
+  $pl=$pill.Length;$px=Mid $pl
+  for($k=2;$k -le $pl+1;$k+=2){$a=[math]::Max(0,[int](($pl-$k)/2));Out ((At ($px+$a) ($ry+$vDy))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill.Substring($a,[math]::Min($k,$pl-$a))+"$E[0m");Z 18}
   if($issues){Out ((At (Mid $msg.Length) ($ry+$vDy+1))+(Fg $WARN)+$msg);}else{Out (TagS $msg ($ry+$vDy+1))}
   Out ((At (Mid $note.Length) ($ry+$vDy+2))+(Fg $DIM)+$note)
 }
