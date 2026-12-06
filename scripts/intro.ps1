@@ -9,14 +9,16 @@ $ui=$Host.UI.RawUI;$ui.BackgroundColor='Black';Clear-Host;$ui.WindowTitle='Naknu
 $w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height
 $E=[char]27;$script:fast=$false
 # Window too small for the full show: ask to maximize and wait up to 8 s before falling back to text mode
-if($Host.UI.SupportsVirtualTerminal -and ($w -lt 80 -or $h -lt 32)){
+if($Host.UI.SupportsVirtualTerminal -and ($w -lt 80 -or $h -lt 28)){
   Write-Host "Window is $w x $h. Maximize it (Win+Up) for the full show, or press any key for text mode." -f DarkGray
   for($i=0;$i -lt 80;$i++){Start-Sleep -m 100;$w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height
-    if($w -ge 80 -and $h -ge 32){Start-Sleep -m 300;$w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height;break}
+    if($w -ge 80 -and $h -ge 28){Start-Sleep -m 300;$w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height;break}
     if([Console]::KeyAvailable){$null=[Console]::ReadKey($true);break}}
   Clear-Host}
 # No VT or small window: same checks, printed as plain lines
-$plain=(-not $Host.UI.SupportsVirtualTerminal) -or $w -lt 80 -or $h -lt 32
+$plain=(-not $Host.UI.SupportsVirtualTerminal) -or $w -lt 80 -or $h -lt 28
+# Layout: full (32+ rows) or compact (28-31 rows, e.g. a default 120x30 Windows Terminal) - row offsets from the logo top
+$cmp=$h -lt 32;$gap=$(if($cmp){6}else{7});$tagDy=$(if($cmp){12}else{14});$ruleDy=$(if($cmp){14}else{16});$vDy=$(if($cmp){8}else{9})
 try{[Console]::CursorVisible=$false}catch{}
 
 # ---- Font: ANSI Shadow, encoded  # = full block, = | a b c d = double-line box parts ----
@@ -97,8 +99,8 @@ function Shine($Ls){$x0=[math]::Min($Ls[0].X,$Ls[1].X);$x1=[math]::Max($Ls[0].X+
     Out $o;Z 10}}
 # Slide logo + tagline up to the header position, two rows per frame
 function SlideUp($Ls,$to,$tag){while($Ls[0].Y -gt $to){$old=$Ls[0].Y;$ny=[math]::Max($to,$old-2);$o=''
-    for($y=$ny;$y -le $old+14;$y++){$o+=(At 0 $y)+"$E[2K"};$Ls[0].Y=$ny;$Ls[1].Y=$ny+7
-    $o+=(DrawS $Ls[0] 0)+(DrawS $Ls[1] 0)+(TagS $tag ($ny+14));Out $o;Z 20}}
+    for($y=$ny;$y -le $old+$tagDy;$y++){$o+=(At 0 $y)+"$E[2K"};$Ls[0].Y=$ny;$Ls[1].Y=$ny+$gap
+    $o+=(DrawS $Ls[0] 0)+(DrawS $Ls[1] 0)+(TagS $tag ($ny+$tagDy));Out $o;Z 20}}
 
 # ---- Check rows:  icon  LABEL  value (40)  [bar 14] right ----
 # Smooth bar: 1/8-cell resolution, each cell keeps its own gradient color
@@ -186,27 +188,27 @@ Z 350
 if(-not $plain){for($y=1;$y -lt $script:ly;$y++){Out ((At 0 $y)+"$E[2K");Z 12}}
 
 # ================= 1. Logo =================
-$top=2;$tag='Professional Windows Setup & Installation'
+$top=$(if($cmp){1}else{2});$tag='Professional Windows Setup & Installation'
 if($plain){
   foreach($wd in 'NAKNUT','SERVICE'){foreach($row in (Glyphs $wd)){foreach($k in $MAP.Keys){$row=$row.Replace([string]$k,[string]$MAP[$k])};Write-Host $row -f Cyan};Write-Host}
   Write-Host $tag -f Magenta;Write-Host;Write-Host 'SYSTEM CHECK' -f White
 }else{
   Phase 2 'BUILD';Hint 'press any key to skip'
   $yc=[math]::Max($top,[int](($h-15)/2))
-  $L1=Logo 'NAKNUT' $yc;$L2=Logo 'SERVICE' ($yc+7);$Ls=@($L1,$L2)
-  PowerUp ($yc+6)
+  $L1=Logo 'NAKNUT' $yc;$L2=Logo 'SERVICE' ($yc+$gap);$Ls=@($L1,$L2)
+  PowerUp ($yc+$tagDy)
   Build $Ls
-  foreach($k in .5,.25,0){$o='';$m=[int]($w/2);for($x=0;$x -lt $w-1;$x++){$o+=(At $x ($yc+6))+$(if($k -gt 0){(Fg (Mix $TRK (Grad ($x/$w)) $k))+$HZ}else{' '})};Out $o;Z 40}
+  foreach($k in .5,.25,0){$o='';$m=[int]($w/2);for($x=0;$x -lt $w-1;$x++){$o+=(At $x ($yc+$tagDy))+$(if($k -gt 0){(Fg (Mix $TRK (Grad ($x/$w)) $k))+$HZ}else{' '})};Out $o;Z 40}
   Glitch $Ls
   Shine $Ls
-  Out (TagS $tag ($yc+14));Z 500
+  Out (TagS $tag ($yc+$tagDy));Z 500
   SlideUp $Ls $top $tag
   Out ((At 1 0)+(Fg $S0)+$DIA+(Fg $TXT)+' NAKNUT SERVICE')
   # Section rule draws left to right with a bright head
-  $t='SYSTEM CHECK';$rule=$HZ*(75-$t.Length);$ty=$top+16;Out ((At $rx $ty)+(Fg $TXT)+$t+' ')
+  $t='SYSTEM CHECK';$rule=$HZ*(75-$t.Length);$ty=$top+$ruleDy;Out ((At $rx $ty)+(Fg $TXT)+$t+' ')
   for($i=0;$i -lt $rule.Length;$i+=3){$o='';for($j=$i;$j -lt [math]::Min($i+3,$rule.Length);$j++){$o+=(At ($rx+$t.Length+1+$j) $ty)+(Fg (Mix $TRK (Grad ($j/$rule.Length)) .5))+$HZ};Out $o;Z 6}
 }
-$ry=$top+17
+$ry=$top+$ruleDy+1
 
 # ================= 2. System =================
 Phase 3 'SYSTEM'
@@ -258,9 +260,9 @@ if($plain){
 }else{
   foreach($g in .3,.6,.3,0){Out ((DrawS $L1 $g)+(DrawS $L2 $g));Z 40}
   if($issues){$pill="   $DOT  ATTENTION   ";$bg='180;83;9';$msg='Fix before installing: '+($issues -join ', ')}else{$pill="   $DOT  READY   ";$bg='22;163;74';$msg='This PC is ready for installation.'}
-  Out ((At (Mid $pill.Length) ($ry+9))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill+"$E[0m")
-  if($issues){Out ((At (Mid $msg.Length) ($ry+10))+(Fg $WARN)+$msg);}else{Out (TagS $msg ($ry+10))}
-  Out ((At (Mid $note.Length) ($ry+11))+(Fg $DIM)+$note)
+  Out ((At (Mid $pill.Length) ($ry+$vDy))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill+"$E[0m")
+  if($issues){Out ((At (Mid $msg.Length) ($ry+$vDy+1))+(Fg $WARN)+$msg);}else{Out (TagS $msg ($ry+$vDy+1))}
+  Out ((At (Mid $note.Length) ($ry+$vDy+2))+(Fg $DIM)+$note)
 }
 try{[Console]::CursorVisible=$true}catch{}
 for($i=15;$i -ge 0;$i--){if($plain){if($i -eq 15){Write-Host 'Press any key to exit' -f DarkGray}}else{Hint "press any key to exit ($i)"}
