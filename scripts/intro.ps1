@@ -8,6 +8,13 @@ $oe=[Console]::OutputEncoding;[Console]::OutputEncoding=[Text.Encoding]::UTF8
 $ui=$Host.UI.RawUI;$ui.BackgroundColor='Black';Clear-Host;$ui.WindowTitle='Naknut Service'
 $w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height
 $E=[char]27;$script:fast=$false
+# Window too small for the full show: ask to maximize and wait up to 8 s before falling back to text mode
+if($Host.UI.SupportsVirtualTerminal -and ($w -lt 80 -or $h -lt 32)){
+  Write-Host "Window is $w x $h. Maximize it (Win+Up) for the full show, or press any key for text mode." -f DarkGray
+  for($i=0;$i -lt 80;$i++){Start-Sleep -m 100;$w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height
+    if($w -ge 80 -and $h -ge 32){Start-Sleep -m 300;$w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height;break}
+    if([Console]::KeyAvailable){$null=[Console]::ReadKey($true);break}}
+  Clear-Host}
 # No VT or small window: same checks, printed as plain lines
 $plain=(-not $Host.UI.SupportsVirtualTerminal) -or $w -lt 80 -or $h -lt 32
 try{[Console]::CursorVisible=$false}catch{}
