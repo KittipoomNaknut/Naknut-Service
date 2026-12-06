@@ -5,7 +5,7 @@ ESP32-S3 "Nice USB" — เสียบ กดปุ่ม แล้วเคร
 ## ทำงานยังไง
 
 ```
-[ESP32-S3]  --พิมพ์ 1 บรรทัดผ่าน Win+R-->  [PowerShell]  --irm-->  scripts/*.ps1 บน GitHub
+[ESP32-S3]  --Win+R "powershell" แล้วพิมพ์ 1 บรรทัด-->  [PowerShell]  --irm-->  scripts/*.ps1 บน GitHub
 ```
 
 S3 พิมพ์แค่คำสั่งสั้น ๆ ส่วนงานจริงอยู่ใน `scripts/` แก้สคริปต์แล้ว push ได้เลย ไม่ต้องแฟลชบอร์ดใหม่
