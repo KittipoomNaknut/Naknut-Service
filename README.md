@@ -15,8 +15,8 @@ S3 พิมพ์แค่คำสั่งสั้น ๆ ส่วนงา
 | Path | หน้าที่ |
 |------|--------|
 | `firmware/Launcher/` | Sketch หลัก: กด BOOT → เปิด Run → ดึงสคริปต์มารัน |
-| `firmware/PowerShell_Intro/` | เวอร์ชันแรก (พิมพ์ทั้งสคริปต์ผ่าน HID) เก็บไว้อ้างอิง |
-| `scripts/` | สคริปต์ PowerShell ที่ S3 สั่งรัน |
+| `scripts/intro.ps1` | Boot menu, boot log, โลโก้ และเช็คเครื่องจริง (อ่านอย่างเดียว) |
+| `tools/check-intro.py` | เช็คสคริปต์ก่อน push: `python3 tools/check-intro.py` |
 
 ## ใช้งาน
 
