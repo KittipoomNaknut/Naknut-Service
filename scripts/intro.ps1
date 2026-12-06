@@ -1,6 +1,8 @@
 # Naknut Service intro v3 - ESP32-S3 types one line, this file does the show.
 # 24-bit color via VT sequences (Windows Terminal / Win10+ console). Press any key to skip animations.
 # File is pure ASCII on purpose: every non-ASCII glyph is built from [char] codes.
+# Console defaults to the OEM codepage: anything outside it (check marks, spinner, rounded corners) prints as '?'
+$oe=[Console]::OutputEncoding;[Console]::OutputEncoding=[Text.Encoding]::UTF8
 $ui=$Host.UI.RawUI;$ui.BackgroundColor='Black';Clear-Host
 $w=$ui.WindowSize.Width;$h=$ui.WindowSize.Height
 $E=[char]27;$rnd=New-Object Random;$script:fast=$false
@@ -27,7 +29,7 @@ function Glyphs($word){$o=@('','','','','','');foreach($ch in $word.ToCharArray(
 if(-not $Host.UI.SupportsVirtualTerminal -or $w -lt 72 -or $h -lt 30){
   foreach($wd in 'NAKNUT','SERVICE'){foreach($row in (Glyphs $wd)){foreach($k in $MAP.Keys){$row=$row.Replace([string]$k,[string]$MAP[$k])};Write-Host $row -f Cyan};Write-Host}
   Write-Host 'Naknut Service is ready.  (Demo only - nothing was installed or changed.)' -f Green
-  try{[Console]::CursorVisible=$true}catch{}
+  try{[Console]::CursorVisible=$true}catch{};[Console]::OutputEncoding=$oe
   return
 }
 
@@ -175,3 +177,4 @@ try{[Console]::CursorVisible=$true}catch{}
 for($i=9;$i -ge 0;$i--){$c="Press any key to exit ($i)";Out ((At 0 ($cy+5))+"$E[2K"+(At (Mid $c.Length) ($cy+5))+(Fg $DIM)+$c)
   for($j=0;$j -lt 10;$j++){if([Console]::KeyAvailable){$null=[Console]::ReadKey($true);$i=-1;break};Start-Sleep -m 100;Hud}}
 Out ("$E[0m"+(At 0 ($cy+7)))
+[Console]::OutputEncoding=$oe
