@@ -47,12 +47,12 @@ $script:sec=-1
 function Hud{if($plain){return};$n=Get-Date;if($n.Second -ne $script:sec){$script:sec=$n.Second;Out ((At ($w-10) 0)+(Fg $MUT)+$n.ToString('HH:mm:ss'))}}
 function Z($ms){Hud;if($script:fast -or $plain){return};if([Console]::KeyAvailable){$null=[Console]::ReadKey($true);$script:fast=$true;return}
   $end=[Environment]::TickCount+$ms;while($true){$r=$end-[Environment]::TickCount;if($r -le 0){break};Start-Sleep -m ([math]::Min($r,30));Hud}}
-# Console.Beep blocks for its duration, so every sound is short and doubles as pacing
+# Console.Beep blocks for its duration, so sounds stay short
 function Snd($f,$d){if($script:fast -or $plain){return};try{[Console]::Beep([int]$f,$d)}catch{}}
-function Chime($notes){foreach($n in $notes){Snd $n 70}}
-function SndOk{Snd 1319 30;Snd 1760 40}
-function SndWarn{Snd 660 60;Snd 440 80}
-function SndFail{Snd 220 160}
+# Only sound in the show: one short note when a check finishes, pitch = result
+function SndOk{Snd 1319 35}
+function SndWarn{Snd 660 50}
+function SndFail{Snd 330 70}
 function Phase($i,$name){if($plain){return};Out ((At 1 ($h-1))+(' '*24)+(At 1 ($h-1))+(Fg $S1)+"[0$i/05]"+(Fg $MUT)+"  $name")}
 function Hint($t){if($plain){return};Out ((At ($w-32) ($h-1))+(' '*30)+(At ($w-2-$t.Length) ($h-1))+(Fg $DIM)+$t)}
 
@@ -66,7 +66,7 @@ function Draw($L,$wt){Out (DrawS $L $wt)}
 function TagS($tag,$y){$n=[math]::Max(1,$tag.Length-1);$s=At (Mid $tag.Length) $y;for($i=0;$i -lt $tag.Length;$i++){$s+=(Fg (Grad ($i/$n)))+$tag[$i]};$s}
 # Energy line: grows from the center outward with a rising power-up sweep
 function Energy($y,$k){$m=[int]($w/2);$o='';for($x=0;$x -lt $w-1;$x++){if([math]::Abs($x-$m) -le $k){$o+=(At $x $y)+(Fg (Mix $TRK (Grad ($x/$w)) .8))+$HZ}};$o}
-function PowerUp($y){$m=[int]($w/2);for($k=0;$k -le $m;$k+=4){Out (Energy $y $k);Snd (300+$k*14) 22;Z 6}}
+function PowerUp($y){$m=[int]($w/2);for($k=0;$k -le $m;$k+=4){Out (Energy $y $k);Z 12}}
 # Letter build: blocks land white-hot in random order, then the shadow frame assembles behind them
 function Build($Ls){$B=@{};$max=0;$rnd=New-Object Random
   for($n=0;$n -lt $Ls.Count;$n++){$L=$Ls[$n]
@@ -75,13 +75,13 @@ function Build($Ls){$B=@{};$max=0;$rnd=New-Object Random
       if($s -gt $max){$max=$s};$B[$s]+=,@($n,$x,$r)}}}
   for($f=0;$f -le $max+4;$f++){$o=''
     for($d=0;$d -le 4;$d++){$k=$f-$d;if($B.ContainsKey($k)){foreach($e in $B[$k]){$L=$Ls[$e[0]];$o+=(At ($L.X+$e[1]) ($L.Y+$e[2]))+(Cell $L.G[$e[2]][$e[1]] ($e[1]/($L.W-1)) (1-$d/4))}}}
-    Out $o;if($f%3 -eq 0){Snd (600+$f*22) 20};Z 18}}
+    Out $o;Z 18}}
 # Glitch: a few rows jump sideways with shifted hue for 4 frames, then snap back
 function Glitch($Ls){$rnd=New-Object Random
   for($g=0;$g -lt 4;$g++){$o=''
     foreach($L in $Ls){for($r=0;$r -lt 6;$r++){$dx=0;$hs=0;if($rnd.Next(3) -eq 0){$dx=$rnd.Next(-3,4);$hs=.35}
       $s='';for($x=0;$x -lt $L.W;$x++){$t=$x/($L.W-1);if($hs -gt 0){$t=($t+$hs)%1};$s+=Cell $L.G[$r][$x] $t 0};$o+=(At 0 ($L.Y+$r))+"$E[2K"+(At ($L.X+$dx) ($L.Y+$r))+$s}}
-    Out $o;Snd $(if($g%2){180}else{2400}) 25;Z 30}
+    Out $o;Z 45}
   $o='';foreach($L in $Ls){for($r=0;$r -lt 6;$r++){$o+=(At 0 ($L.Y+$r))+"$E[2K"};$o+=DrawS $L 0};Out $o}
 # One light band sweeps across both words
 function Shine($Ls){$x0=[math]::Min($Ls[0].X,$Ls[1].X);$x1=[math]::Max($Ls[0].X+$Ls[0].W,$Ls[1].X+$Ls[1].W)
@@ -91,7 +91,7 @@ function Shine($Ls){$x0=[math]::Min($Ls[0].X,$Ls[1].X);$x1=[math]::Max($Ls[0].X+
 # Slide logo + tagline up to the header position, two rows per frame
 function SlideUp($Ls,$to,$tag){while($Ls[0].Y -gt $to){$old=$Ls[0].Y;$ny=[math]::Max($to,$old-2);$o=''
     for($y=$ny;$y -le $old+14;$y++){$o+=(At 0 $y)+"$E[2K"};$Ls[0].Y=$ny;$Ls[1].Y=$ny+7
-    $o+=(DrawS $Ls[0] 0)+(DrawS $Ls[1] 0)+(TagS $tag ($ny+14));Out $o;Snd (500+$ny*30) 18;Z 12}}
+    $o+=(DrawS $Ls[0] 0)+(DrawS $Ls[1] 0)+(TagS $tag ($ny+14));Out $o;Z 20}}
 
 # ---- Check rows:  icon  LABEL  value (40)  [bar 14] right ----
 # Smooth bar: 1/8-cell resolution, each cell keeps its own gradient color
@@ -108,7 +108,7 @@ function Row($i,$st,$label,$val,$frac,$right){
     Write-Host ('  {0}  {1}{2}  {3}' -f $tg,$label.PadRight(11),$val,$right) -f $c;return}
   $y=$ry+$i;$v=Fit $val 40
   for($k=4;$k -ge 0;$k--){Out ((At 0 $y)+"$E[2K"+(At ($rx+$k*4) $y)+(Fg $S0)+$SP[$k]+'  '+(Fg (Mix $MUT $DIM ($k/4)))+$label.PadRight(11)+(Fg (Mix $TXT $DIM ($k/4)))+$v);Z 14}
-  if($null -ne $frac){for($k=1;$k -le 8;$k++){Out ((At ($rx+56) $y)+(Bar ($frac*$k/8) 14 $BC)+' '+(Fg $MUT)+$right);Snd (500+$k*90) 18;Z 8}}
+  if($null -ne $frac){for($k=1;$k -le 8;$k++){Out ((At ($rx+56) $y)+(Bar ($frac*$k/8) 14 $BC)+' '+(Fg $MUT)+$right);Z 12}}
   Out ((At $rx $y)+(Icon $st));if($st -eq 'ok'){SndOk}elseif($st -eq 'warn'){SndWarn}else{SndFail};Z 50}
 function Live($i,$val,$frac){Out ((At ($rx+14) ($ry+$i))+(Fg $TXT)+(Fit $val 40)+'  '+(Bar $frac 14 $BC))}
 
@@ -125,7 +125,7 @@ function SpeedTest($i){$req=$null;$mbps=$null
     $res=$req.GetResponse();$st=$res.GetResponseStream();$buf=New-Object byte[] 65536;$tot=0;$sw=[Diagnostics.Stopwatch]::StartNew();$last=0
     while($sw.ElapsedMilliseconds -lt 1500){$n=$st.Read($buf,0,$buf.Length);if($n -le 0){break};$tot+=$n
       if(-not $plain -and $sw.ElapsedMilliseconds-$last -ge 120){$last=$sw.ElapsedMilliseconds;$m=$tot*8/1e6/$sw.Elapsed.TotalSeconds;$g=Gauge $m
-        Live $i ('{0:0.0} Mbps   measuring...' -f $m) $g;Snd (300+$g*1500) 20;Hud}}
+        Live $i ('{0:0.0} Mbps   measuring...' -f $m) $g;Hud}}
     if($sw.Elapsed.TotalSeconds -gt 0){$mbps=$tot*8/1e6/$sw.Elapsed.TotalSeconds}}catch{$mbps=$null}
   finally{if($req){$req.Abort()}}
   $mbps}
@@ -148,18 +148,18 @@ function BootMenu{
     if($auto){if($t -le 0){break};Out ((At ($bx+3) ($fy+3))+$G+('The highlighted entry will be executed automatically in {0}s. ' -f [math]::Ceiling($t/10)));$t--}
     if([Console]::KeyAvailable){$k=[Console]::ReadKey($true).Key
       if($auto){$auto=$false;Out ((At 0 ($fy+3))+"$E[2K")}
-      if($k -eq 'UpArrow' -and $sel -gt 0){$sel--;$redraw=$true;Snd 880 15}
-      elseif($k -eq 'DownArrow' -and $sel -lt $items.Count-1){$sel++;$redraw=$true;Snd 880 15}
+      if($k -eq 'UpArrow' -and $sel -gt 0){$sel--;$redraw=$true}
+      elseif($k -eq 'DownArrow' -and $sel -lt $items.Count-1){$sel++;$redraw=$true}
       elseif($k -eq 'Enter'){$go=$true}
       elseif($k -eq 'Q' -or $k -eq 'Escape'){$sel=$items.Count-1;$go=$true}}
     if($go){break};Start-Sleep -m 100}
-  $script:entry=$items[$sel];Snd 1046 40;Out "$E[0m$E[2J"
+  $script:entry=$items[$sel];Out "$E[0m$E[2J"
   $sel}
 
 # ---- Boot log (systemd-style): every line reports something this script really did or read ----
 $script:ly=1
 function Log($st,$msg){if($plain){return};$tg='  OK  ';$c=$OK;if($st -eq 'info'){$tg=' INFO ';$c=$S0}elseif($st -eq 'warn'){$tg=' WARN ';$c=$WARN}
-  Out ((At 1 $script:ly)+(Fg $DIM)+('[{0,10:0.000000}] ' -f $sw0.Elapsed.TotalSeconds)+'['+(Fg $c)+$tg+(Fg $DIM)+'] '+(Fg $TXT)+$msg);$script:ly++;Snd 1800 25;Z 60}
+  Out ((At 1 $script:ly)+(Fg $DIM)+('[{0,10:0.000000}] ' -f $sw0.Elapsed.TotalSeconds)+'['+(Fg $c)+$tg+(Fg $DIM)+'] '+(Fg $TXT)+$msg);$script:ly++;Z 60}
 
 # ================= 0. Boot =================
 if(-not $plain){$choice=BootMenu
@@ -190,14 +190,14 @@ if($plain){
   PowerUp ($yc+6)
   Build $Ls
   foreach($k in .5,.25,0){$o='';$m=[int]($w/2);for($x=0;$x -lt $w-1;$x++){$o+=(At $x ($yc+6))+$(if($k -gt 0){(Fg (Mix $TRK (Grad ($x/$w)) $k))+$HZ}else{' '})};Out $o;Z 40}
-  Glitch $Ls;Chime 523,659,784,1047
+  Glitch $Ls
   Shine $Ls
   Out (TagS $tag ($yc+14));Z 500
   SlideUp $Ls $top $tag
   Out ((At 1 0)+(Fg $S0)+$DIA+(Fg $TXT)+' NAKNUT SERVICE')
   # Section rule draws left to right with a bright head
   $t='SYSTEM CHECK';$rule=$HZ*(75-$t.Length);$ty=$top+16;Out ((At $rx $ty)+(Fg $TXT)+$t+' ')
-  for($i=0;$i -lt $rule.Length;$i+=3){$o='';for($j=$i;$j -lt [math]::Min($i+3,$rule.Length);$j++){$o+=(At ($rx+$t.Length+1+$j) $ty)+(Fg (Mix $TRK (Grad ($j/$rule.Length)) .5))+$HZ};Out $o;Z 6};Snd 1568 30
+  for($i=0;$i -lt $rule.Length;$i+=3){$o='';for($j=$i;$j -lt [math]::Min($i+3,$rule.Length);$j++){$o+=(At ($rx+$t.Length+1+$j) $ty)+(Fg (Mix $TRK (Grad ($j/$rule.Length)) .5))+$HZ};Out $o;Z 6}
 }
 $ry=$top+17
 
@@ -252,7 +252,7 @@ if($plain){
   foreach($g in .3,.6,.3,0){Out ((DrawS $L1 $g)+(DrawS $L2 $g));Z 40}
   if($issues){$pill="   $DOT  ATTENTION   ";$bg='180;83;9';$msg='Fix before installing: '+($issues -join ', ')}else{$pill="   $DOT  READY   ";$bg='22;163;74';$msg='This PC is ready for installation.'}
   Out ((At (Mid $pill.Length) ($ry+9))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill+"$E[0m")
-  if($issues){Out ((At (Mid $msg.Length) ($ry+10))+(Fg $WARN)+$msg);Snd 392 150;Snd 311 250}else{Out (TagS $msg ($ry+10));Chime 784,1047,1319;Snd 1568 160}
+  if($issues){Out ((At (Mid $msg.Length) ($ry+10))+(Fg $WARN)+$msg);}else{Out (TagS $msg ($ry+10))}
   Out ((At (Mid $note.Length) ($ry+11))+(Fg $DIM)+$note)
 }
 try{[Console]::CursorVisible=$true}catch{}

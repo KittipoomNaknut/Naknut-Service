@@ -40,3 +40,14 @@ S3 พิมพ์แค่คำสั่งสั้น ๆ ส่วนงา
 
 ใครที่ push เข้า `main` ได้ = รันโค้ดบนทุกเครื่องที่เสียบ S3 ได้ อ่าน [SECURITY.md](SECURITY.md)
 ใช้กับเครื่องที่เจ้าของอนุญาตเท่านั้น
+
+## ทดสอบทันที (ไม่ต้องรอ cache)
+
+S3 ดึง `main` ผ่าน raw.githubusercontent ซึ่ง cache ~5 นาที เวลาทดสอบให้รันบรรทัดนี้ใน PowerShell บนเครื่อง Windows แทน:
+มันถาม GitHub ว่า commit ล่าสุดของ `main` คืออะไร (cache แค่ 60 วินาที) แล้วโหลดสคริปต์ของ commit นั้นตรง ๆ
+
+```powershell
+$s=(irm https://api.github.com/repos/KittipoomNaknut/Naknut-Service/commits/main).sha;irm "https://raw.githubusercontent.com/KittipoomNaknut/Naknut-Service/$s/scripts/intro.ps1"|iex
+```
+
+ใช้ทดสอบเท่านั้น: GitHub API ให้ 60 ครั้ง/ชั่วโมง/IP ถ้าทั้งห้องใช้ IP เดียวกันจะเต็มเร็ว
