@@ -60,10 +60,9 @@ function Z($ms){Hud;if($script:fast -or $plain){return};if([Console]::KeyAvailab
   $end=[Environment]::TickCount+$ms;while($true){$r=$end-[Environment]::TickCount;if($r -le 0){break};Start-Sleep -m ([math]::Min($r,30));Hud}}
 # Console.Beep blocks for its duration, so sounds stay short
 function Snd($f,$d){if($script:fast -or $plain){return};try{[Console]::Beep([int]$f,$d)}catch{}}
-# Only sound in the show: one short note when a check finishes, pitch = result
-function SndOk{Snd 1319 35}
-function SndWarn{Snd 660 50}
-function SndFail{Snd 330 70}
+# Only two sounds in the show: system check starts (two quick rising notes) and finishes (READY = bright run up, ATTENTION = falling)
+function SndStart{Snd 988 45;Snd 1319 60}
+function SndEnd($good){if($good){Snd 1319 60;Snd 1568 60;Snd 2093 140}else{Snd 523 120;Snd 392 220}}
 function Phase($i,$name){if($plain){return};Out ((At 1 ($h-1))+(' '*24)+(At 1 ($h-1))+(Fg $S1)+"[0$i/05]"+(Fg $MUT)+"  $name")}
 function Hint($t){if($plain){return};Out ((At ($w-32) ($h-1))+(' '*30)+(At ($w-2-$t.Length) ($h-1))+(Fg $DIM)+$t)}
 
@@ -122,7 +121,7 @@ function Row($i,$st,$label,$val,$frac,$right){
   for($k=4;$k -ge 0;$k--){Out ((At 0 $y)+"$E[2K"+(At ($rx+[int]($k*$sl/4)) $y)+(Fg $S0)+$SP[$k]+'  '+(Fg (Mix $MUT $DIM ($k/4)))+$label.PadRight(11)+(Fg (Mix $TXT $DIM ($k/4)))+$v);Z 14}
   if($null -ne $frac){for($k=1;$k -le 8;$k++){$rt=$(if($null -ne $pct){'{0,3:0}%' -f ($pct*$k/8)}else{$right});Out ((At ($rx+56) $y)+(Bar ($frac*$k/8) 14 $BC)+' '+(Fg $MUT)+$rt);Z 12}}
   Out ((At $rx $y)+(Fg $WH)+$(if($st -eq 'ok'){$CHK}elseif($st -eq 'warn'){'!'}else{$CROSS}));Z 35
-  Out ((At $rx $y)+(Icon $st));if($st -eq 'ok'){SndOk}elseif($st -eq 'warn'){SndWarn}else{SndFail};Z 50}
+  Out ((At $rx $y)+(Icon $st));Z 50}
 function Live($i,$val,$frac){Out ((At ($rx+14) ($ry+$i))+(Fg $TXT)+(Fit $val 40)+'  '+(Bar $frac 14 $BC))}
 
 # ---- Real measurements ----
@@ -143,11 +142,11 @@ function SpeedTest($i){$req=$null;$mbps=$null
   finally{if($req){$req.Abort()}}
   $mbps}
 
-# ---- Boot menu (GRUB-style): every entry is real; auto-boots the default after 5 s ----
+# ---- Boot menu (GRUB-style): every entry is real; auto-boots the default after 3 s ----
 $script:entry='Naknut Service - System Check'
 function BootMenu{
   $items='Naknut Service - System Check','Naknut Service - System Check (no animation)','Exit to PowerShell'
-  $sel=0;$auto=$true;$t=50;$redraw=$true;$go=$false
+  $sel=0;$auto=$true;$t=30;$redraw=$true;$go=$false
   $G=Fg @(170,170,170);$INV="$E[48;2;220;220;220m$E[38;2;0;0;0m";$bx=2;$bw=$w-4;$by=3;$bh=$h-11;$fy=$by+$bh+2
   Out "$E[2J";$hd='NAKNUT BOOT  version 1.0';$hx=Mid $hd.Length
   for($i=1;$i -le $hd.Length;$i++){Out ((At $hx 1)+$G+$hd.Substring(0,$i));P 12}
@@ -224,7 +223,7 @@ if($plain){
 $ry=$top+$ruleDy+1
 
 # ================= 2. System =================
-Phase 3 'SYSTEM'
+Phase 3 'SYSTEM';SndStart
 Pending 0 'OS'
 $os=Get-CimInstance Win32_OperatingSystem
 $dv=(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).DisplayVersion
@@ -271,10 +270,10 @@ $note='Check only - no changes were made to this PC.'
 if($plain){
   Write-Host;if($issues){Write-Host ('Fix before installing: '+($issues -join ', ')) -f Yellow}else{Write-Host 'This PC is ready for installation.' -f Green};Write-Host $note -f DarkGray
 }else{
-  foreach($g in .3,.6,.3,0){Out ((DrawS $L1 $g)+(DrawS $L2 $g));Z 40}
+  foreach($g in .3,.6,.3,0){Out ((DrawS $L1 $g)+(DrawS $L2 $g));Z 40};Shine $Ls
   if($issues){$pill="   $DOT  ATTENTION   ";$bg='180;83;9';$msg='Fix before installing: '+($issues -join ', ')}else{$pill="   $DOT  READY   ";$bg='22;163;74';$msg='This PC is ready for installation.'}
   $pl=$pill.Length;$px=Mid $pl
-  for($k=2;$k -le $pl+1;$k+=2){$a=[math]::Max(0,[int](($pl-$k)/2));Out ((At ($px+$a) ($ry+$vDy))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill.Substring($a,[math]::Min($k,$pl-$a))+"$E[0m");Z 18}
+  for($k=2;$k -le $pl+1;$k+=2){$a=[math]::Max(0,[int](($pl-$k)/2));Out ((At ($px+$a) ($ry+$vDy))+"$E[48;2;${bg}m$E[38;2;255;255;255m"+$pill.Substring($a,[math]::Min($k,$pl-$a))+"$E[0m");Z 18};SndEnd (-not $issues)
   if($issues){Out ((At (Mid $msg.Length) ($ry+$vDy+1))+(Fg $WARN)+$msg);}else{Out (TagS $msg ($ry+$vDy+1))}
   Out ((At (Mid $note.Length) ($ry+$vDy+2))+(Fg $DIM)+$note)
 }
