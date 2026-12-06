@@ -15,7 +15,7 @@ S3 พิมพ์แค่คำสั่งสั้น ๆ ส่วนงา
 | Path | หน้าที่ |
 |------|--------|
 | `firmware/Launcher/` | Sketch หลัก: กด BOOT → เปิด Run → ดึงสคริปต์มารัน |
-| `scripts/intro.ps1` | Boot menu, boot log, โลโก้ และเช็คเครื่องจริง (อ่านอย่างเดียว) |
+| `scripts/intro.ps1` | Boot menu → boot log → โลโก้ → เช็คเครื่อง → เลือกโปรแกรม (ติ๊ก) → ตั้งชื่อ/อีเมล Git → ติดตั้งผ่าน winget → ถามก่อน login GitHub → สรุปผล |
 | `tools/check-intro.py` | เช็คสคริปต์ก่อน push: `python3 tools/check-intro.py` |
 
 ## ใช้งาน
