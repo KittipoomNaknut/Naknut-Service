@@ -350,11 +350,11 @@ function SpeedTest($i) {
 # ================================ Setup: choose tools, identity, install, sign-in ================================
 # Label is the short name used in result rows (11 columns)
 $TOOLS = @(
-  @{ Name = 'Git';                Label = 'Git';        Id = 'Git.Git';                    Cmd = 'git';    Desc = 'version control, needed for class' }
-  @{ Name = 'Visual Studio Code'; Label = 'VS Code';    Id = 'Microsoft.VisualStudioCode'; Cmd = 'code';   Desc = 'code editor' }
-  @{ Name = 'Python 3.13';        Label = 'Python';     Id = 'Python.Python.3.13';         Cmd = 'python'; Desc = 'Python language + pip' }
-  @{ Name = 'GitHub CLI';         Label = 'GitHub CLI'; Id = 'GitHub.cli';                 Cmd = 'gh';     Desc = 'GitHub from the terminal' }
-  @{ Name = 'Node.js LTS';        Label = 'Node.js';    Id = 'OpenJS.NodeJS.LTS';          Cmd = 'node';   Desc = 'JavaScript runtime + npm' }
+  @{ Name = 'Git';                Label = 'Git';        Id = 'Git.Git';                    Cmd = 'git';    Reg = '^Git( version|$)';               Desc = 'version control, needed for class' }
+  @{ Name = 'Visual Studio Code'; Label = 'VS Code';    Id = 'Microsoft.VisualStudioCode'; Cmd = 'code';   Reg = '^Microsoft Visual Studio Code'; Desc = 'code editor' }
+  @{ Name = 'Python 3.13';        Label = 'Python';     Id = 'Python.Python.3.13';         Cmd = 'python'; Reg = '^Python 3\.13\.';             Desc = 'Python language + pip' }
+  @{ Name = 'GitHub CLI';         Label = 'GitHub CLI'; Id = 'GitHub.cli';                 Cmd = 'gh';     Reg = '^GitHub CLI';                   Desc = 'GitHub from the terminal' }
+  @{ Name = 'Node.js LTS';        Label = 'Node.js';    Id = 'OpenJS.NodeJS.LTS';          Cmd = 'node';   Reg = '^Node\.js';                     Desc = 'JavaScript runtime + npm' }
 )
 $RESET = "$E[0m"; $ROW_BG = "$E[48;2;30;41;59m"; $SQUARE = [char]0x25A0
 $script:lastInstall = ''
@@ -363,6 +363,15 @@ function HasCommand($name) {
   $c = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
   [bool]($c -and $c.Source -notlike '*\WindowsApps\*')   # the Microsoft Store 'python' stub is not Python
 }
+$script:programs = $null
+function InstalledPrograms {
+  if ($null -eq $script:programs) {
+    $keys = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+    $script:programs = @(Get-ItemProperty $keys -ErrorAction SilentlyContinue | ForEach-Object { $_.DisplayName } | Where-Object { $_ })
+  }
+  $script:programs
+}
+function IsInstalled($tool) { (HasCommand $tool.Cmd) -or [bool](@(InstalledPrograms) -match $tool.Reg) }
 function RefreshPath { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
 function ClearArea($y0) { if ($plain) { return }; $o = ''; for ($y = $y0; $y -le $h - 2; $y++) { $o += (At 0 $y) + "$E[2K" }; Put $o }
 function Section($title, $y) { if ($plain) { Write-Host; Write-Host $title -f White } else { ClearArea $y; SectionRule $title $y } }
@@ -394,7 +403,7 @@ function ToolRow($i, $y, $isCur, $isDone, $isPick, $flash) {
 # Checklist after READY. Installed tools are shown as done and locked; Git is pre-selected.
 function ChooseTools($y0) {
   $n = $TOOLS.Count
-  $done = @($TOOLS | ForEach-Object { HasCommand $_.Cmd })
+  $done = @($TOOLS | ForEach-Object { IsInstalled $_ })
   $pick = @(for ($i = 0; $i -lt $n; $i++) { (-not $done[$i]) -and $TOOLS[$i].Id -eq 'Git.Git' })
   if ($plain) {
     for ($i = 0; $i -lt $n; $i++) {
@@ -509,6 +518,18 @@ function ToBytes($num, $unit) { [double]$num * @{ KB = 1KB; MB = 1MB; GB = 1GB }
 # winget runs hidden with its output in a log; the log becomes the live status (resolving / downloading x% / installing)
 function InstallTool($i, $tool) {
   $y = $rowY + $i
+  $k = 0
+  while (Get-Process winget -ErrorAction SilentlyContinue) {
+    if ($plain) { if ($k -eq 0) { Write-Host '  Waiting for another install to finish...' -f Yellow } }
+    else { Put ((At $rowX $y) + (Fg $WARN) + $SPIN[$k % 10] + '  ' + (Fg $INK) + $tool.Label.PadRight(11) + (Fg $MUTED) + 'waiting for another install to finish...') }
+    $k++; Start-Sleep -m 200; Clock
+  }
+  $script:programs = $null; RefreshPath
+  if (IsInstalled $tool) {
+    $script:lastInstall = 'already installed'
+    Row $i 'ok' $tool.Label $script:lastInstall
+    return $true
+  }
   $log = Join-Path $env:TEMP ('naknut-' + $tool.Id + '.log')
   $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c winget install --id ' + $tool.Id + ' -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity > "' + $log + '" 2>&1')
   $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
@@ -536,6 +557,7 @@ function InstallTool($i, $tool) {
   }
   $code = $proc.ExitCode
   $ok = $code -eq 0 -or $code -eq -1978335189 -or $code -eq -1978335135   # 0x8A15002B no upgrade, 0x8A150061 already installed
+  $script:programs = $null
   $script:lastInstall = $(if ($code -eq 0) { 'installed' } elseif ($ok) { 'already installed' } else { 'failed (exit 0x{0:X8}), log in %TEMP%' -f $code }) + '  ' + (Elapsed $sw.Elapsed)
   Row $i $(if ($ok) { 'ok' } else { 'fail' }) $tool.Label $script:lastInstall
   $ok
@@ -633,194 +655,208 @@ function BootLog($st, $msg) {
   $script:logY++; Wait 45
 }
 
-# ================================ 1. Boot ================================
-if (-not $plain) {
-  $choice = BootMenu
-  if ($choice -eq 2) { try { [Console]::CursorVisible = $true } catch {}; [Console]::OutputEncoding = $oe; return }
-  if ($choice -eq 1) { $script:fast = $true }
-  PowerOn
+# One run at a time: a second press of the board must not start a parallel setup
+$mutex = New-Object Threading.Mutex($false, 'Local\NaknutService')
+try { $owned = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $owned = $true }   # a previous window was closed mid-run
+if (-not $owned) {
+  Write-Host 'Naknut Service is already running in another window.' -f Yellow
+  $mutex.Dispose(); try { [Console]::CursorVisible = $true } catch {}; [Console]::OutputEncoding = $oe; return
 }
-Phase 1 'BOOT'
-BootLog info "Booting '$script:entry'"
-BootLog ok "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
-BootLog ok ('Terminal: ' + $(if ($env:WT_SESSION) { 'Windows Terminal' } else { 'Console Host' }) + "  /  $w x $h  /  24-bit color")
-BootLog ok 'Console output encoding set to UTF-8'
-BootLog ok 'HTTPS: TLS 1.2 enabled'
-BootLog ok "Language mode: $($ExecutionContext.SessionState.LanguageMode)"
-BootLog info "Execution policy: $(Get-ExecutionPolicy)"
-BootLog ok "Font loaded: ANSI Shadow ($($FONT.Count) glyphs)"
-BootLog ok 'Reached target: Naknut Service'
-Wait 350
-if (-not $plain) { for ($y = 1; $y -lt $script:logY; $y++) { Put ((At 0 $y) + "$E[2K"); Wait 12 } }
-
-# ================================ 2. Logo ================================
-$top = $(if ($compact) {1} else {2})
-$tagline = 'Professional Windows Setup & Installation'
-if ($plain) {
-  foreach ($word in 'NAKNUT', 'SERVICE') {
-    foreach ($row in (Glyphs $word)) { foreach ($k in $MAP.Keys) { $row = $row.Replace([string]$k, [string]$MAP[$k]) }; Write-Host $row -f Cyan }
-    Write-Host
+# Ctrl+C, a closed menu or an error still restore the console and release the lock
+try {
+  # ================================ 1. Boot ================================
+  if (-not $plain) {
+    $choice = BootMenu
+    if ($choice -eq 2) { return }
+    if ($choice -eq 1) { $script:fast = $true }
+    PowerOn
   }
-  Write-Host $tagline -f Magenta; Write-Host; Write-Host 'SYSTEM CHECK' -f White
-} else {
-  Phase 2 'BUILD'; Hint 'press any key to skip'
-  $yc = [math]::Max($top, [int](($h - 15) / 2))
-  $L1 = NewLogo 'NAKNUT' $yc; $L2 = NewLogo 'SERVICE' ($yc + $wordGap); $Ls = @($L1, $L2)
-  PowerUp ($yc + $tagDy)
-  BuildLetters $Ls
-  FadeLine ($yc + $tagDy)
-  Glitch $Ls
-  Shine $Ls
-  Put (GradText $tagline ($yc + $tagDy))
-  Underline ($yc + $tagDy + 1) $tagline.Length
-  Wait 450
-  SlideUp $Ls $top $tagline
-  Put ((At 1 0) + (Fg $CYAN) + $DIAMOND + (Fg $INK) + ' NAKNUT SERVICE')
-  SectionRule 'SYSTEM CHECK' ($top + $ruleDy)
-}
-$rowY = $top + $ruleDy + 1
+  Phase 1 'BOOT'
+  BootLog info "Booting '$script:entry'"
+  BootLog ok "PowerShell $($PSVersionTable.PSVersion) ($($PSVersionTable.PSEdition))"
+  BootLog ok ('Terminal: ' + $(if ($env:WT_SESSION) { 'Windows Terminal' } else { 'Console Host' }) + "  /  $w x $h  /  24-bit color")
+  BootLog ok 'Console output encoding set to UTF-8'
+  BootLog ok 'HTTPS: TLS 1.2 enabled'
+  BootLog ok "Language mode: $($ExecutionContext.SessionState.LanguageMode)"
+  BootLog info "Execution policy: $(Get-ExecutionPolicy)"
+  BootLog ok "Font loaded: ANSI Shadow ($($FONT.Count) glyphs)"
+  BootLog ok 'Reached target: Naknut Service'
+  Wait 350
+  if (-not $plain) { for ($y = 1; $y -lt $script:logY; $y++) { Put ((At 0 $y) + "$E[2K"); Wait 12 } }
 
-# ================================ 3. System ================================
-Phase 3 'SYSTEM'; SoundStart
-
-Pending 0 'OS'
-$os = Get-CimInstance Win32_OperatingSystem
-$displayVersion = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).DisplayVersion
-$osName = $os.Caption -replace '^Microsoft\s+', ''
-if ($displayVersion) { $osName += " $displayVersion" }
-Row 0 'ok' 'OS' "$osName  /  build $($os.BuildNumber)  /  $($os.OSArchitecture)"
-
-Pending 1 'CPU'
-$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
-$cpuName = (($cpu.Name -replace '\(R\)|\(TM\)|CPU|\s+@.*$', '') -replace '\s+', ' ').Trim()
-Row 1 'ok' 'CPU' "$cpuName  /  $($cpu.NumberOfCores)C $($cpu.NumberOfLogicalProcessors)T"
-
-Pending 2 'Memory'
-$memTotal = $os.TotalVisibleMemorySize / 1MB; $memFree = $os.FreePhysicalMemory / 1MB; $memUsed = 1 - $memFree / $memTotal
-Row 2 $(if ($memFree -lt 1) { 'warn' } else { 'ok' }) 'Memory' ('{0:0.0} GB  /  {1:0.0} GB free' -f $memTotal, $memFree) $memUsed ('{0,3:0}%' -f ($memUsed * 100))
-
-Pending 3 "Disk $env:SystemDrive"
-$disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"
-$diskTotal = $disk.Size / 1GB; $diskFree = $disk.FreeSpace / 1GB; $diskUsed = 1 - $diskFree / $diskTotal
-Row 3 $(if ($diskFree -lt 10) { 'warn' } else { 'ok' }) "Disk $env:SystemDrive" ('{0:0} GB  /  {1:0} GB free' -f $diskTotal, $diskFree) $diskUsed ('{0,3:0}%' -f ($diskUsed * 100))
-
-Pending 4 'Account'
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-Row 4 'ok' 'Account' ("$env:USERNAME @ $env:COMPUTERNAME  /  " + $(if ($isAdmin) { 'administrator' } else { 'standard user' }))
-
-# ================================ 4. Network ================================
-Phase 4 'NETWORK'
-
-Pending 5 'Internet'
-$latency = Latency 'github.com'
-if ($null -ne $latency) { Row 5 'ok' 'Internet' "github.com  /  $latency ms" } else { Row 5 'fail' 'Internet' 'github.com unreachable' }
-
-Pending 6 'Download'
-$mbps = $null
-if ($null -ne $latency) { $mbps = SpeedTest 6 }
-if ($null -eq $mbps) {
-  Row 6 'fail' 'Download' $(if ($null -eq $latency) { 'skipped (no internet)' } else { 'speed test failed' })
-} else {
-  $rate = if ($mbps -ge 50) { 'fast' } elseif ($mbps -ge 10) { 'good' } else { 'slow' }
-  Row 6 $(if ($mbps -lt 5) { 'warn' } else { 'ok' }) 'Download' ('{0:0.0} Mbps' -f $mbps) (Gauge $mbps) $rate
-}
-
-Pending 7 'winget'
-$winget = $null
-if (Get-Command winget -ErrorAction SilentlyContinue) { $winget = (& winget --version 2>$null | Select-Object -First 1) }
-if ($winget) { Row 7 'ok' 'winget' "$winget" } else { Row 7 'fail' 'winget' 'not found  /  install App Installer from Microsoft Store' }
-
-# ================================ 5. Verdict ================================
-Phase 5 'READY'
-$issues = @()
-if ($null -eq $latency) { $issues += 'no internet' }
-if ($diskFree -lt 10) { $issues += 'low disk space' }
-if (-not $winget) { $issues += 'winget missing' }
-$note = 'Check only - no changes were made to this PC.'
-
-if ($plain) {
-  Write-Host
-  if ($issues) { Write-Host ('Fix before installing: ' + ($issues -join ', ')) -f Yellow } else { Write-Host 'This PC is ready for installation.' -f Green }
-  Write-Host $note -f DarkGray
-} else {
-  foreach ($g in .3, .6, .3, 0) { Put ((LogoText $L1 $g) + (LogoText $L2 $g)); Wait 40 }
-  Shine $Ls
-  if ($issues) { $pill = "   $DOT  ATTENTION   "; $bg = '180;83;9'; $msg = 'Fix before installing: ' + ($issues -join ', ') }
-  else { $pill = "   $DOT  READY   "; $bg = '22;163;74'; $msg = 'This PC is ready for installation.' }
-  Pill ($rowY + $pillDy) $pill $bg
-  SoundEnd (-not $issues)
-  if ($issues) { Put ((At (CenterX $msg.Length) ($rowY + $pillDy + 1)) + (Fg $WARN) + $msg) } else { Put (GradText $msg ($rowY + $pillDy + 1)) }
-  Put ((At (CenterX $note.Length) ($rowY + $pillDy + 2)) + (Fg $DIM) + $note)
-}
-
-# ================================ 6-8. Setup ================================
-$summary = @()
-$canSetup = -not ($issues -contains 'no internet' -or $issues -contains 'winget missing')
-if ($canSetup) {
-  Nap 1500
-  $sectionY = $top + $ruleDy
-  $rowY = $sectionY + 1
-
-  Phase 6 'SETUP'; Hint ''
-  Section 'SETUP' $sectionY
-  $chosen = @(ChooseTools $rowY)
-
-  $gitName = $null; $gitEmail = $null
-  if (($chosen | Where-Object { $_.Id -eq 'Git.Git' }) -or (HasCommand 'git')) {
-    Section 'GIT IDENTITY' $sectionY
-    $preName = ''; $preEmail = ''
-    if (HasCommand 'git') { $preName = [string](& git config --global user.name); $preEmail = [string](& git config --global user.email) }
-    $gitName = InputBox ($sectionY + 2) 'Your name' 'Shown on every commit you make' 'Please enter at least 2 characters.' $preName 'name'
-    if ($null -ne $gitName) { $gitEmail = InputBox ($sectionY + 7) 'Your email' 'Use the email of your GitHub account' "That doesn't look like an email address." $preEmail 'email' }
-  }
-
-  if ($chosen.Count) {
-    Phase 7 'INSTALL'
-    Section 'INSTALL' $sectionY
-    if (-not $plain) { Put ((At $rowX ($rowY + $chosen.Count + 1)) + (Fg $WARN) + '!' + (Fg $MUTED) + '  Windows may ask for permission - click Yes to continue.') }
-    for ($i = 0; $i -lt $chosen.Count; $i++) {
-      $ok = InstallTool $i $chosen[$i]
-      $summary += , @($(if ($ok) { 'ok' } else { 'fail' }), $chosen[$i].Label, $script:lastInstall)
+  # ================================ 2. Logo ================================
+  $top = $(if ($compact) {1} else {2})
+  $tagline = 'Professional Windows Setup & Installation'
+  if ($plain) {
+    foreach ($word in 'NAKNUT', 'SERVICE') {
+      foreach ($row in (Glyphs $word)) { foreach ($k in $MAP.Keys) { $row = $row.Replace([string]$k, [string]$MAP[$k]) }; Write-Host $row -f Cyan }
+      Write-Host
     }
-    RefreshPath   # new tools are on PATH for the rest of this session
+    Write-Host $tagline -f Magenta; Write-Host; Write-Host 'SYSTEM CHECK' -f White
+  } else {
+    Phase 2 'BUILD'; Hint 'press any key to skip'
+    $yc = [math]::Max($top, [int](($h - 15) / 2))
+    $L1 = NewLogo 'NAKNUT' $yc; $L2 = NewLogo 'SERVICE' ($yc + $wordGap); $Ls = @($L1, $L2)
+    PowerUp ($yc + $tagDy)
+    BuildLetters $Ls
+    FadeLine ($yc + $tagDy)
+    Glitch $Ls
+    Shine $Ls
+    Put (GradText $tagline ($yc + $tagDy))
+    Underline ($yc + $tagDy + 1) $tagline.Length
+    Wait 450
+    SlideUp $Ls $top $tagline
+    Put ((At 1 0) + (Fg $CYAN) + $DIAMOND + (Fg $INK) + ' NAKNUT SERVICE')
+    SectionRule 'SYSTEM CHECK' ($top + $ruleDy)
+  }
+  $rowY = $top + $ruleDy + 1
+
+  # ================================ 3. System ================================
+  Phase 3 'SYSTEM'; SoundStart
+
+  Pending 0 'OS'
+  $os = Get-CimInstance Win32_OperatingSystem
+  $displayVersion = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).DisplayVersion
+  $osName = $os.Caption -replace '^Microsoft\s+', ''
+  if ($displayVersion) { $osName += " $displayVersion" }
+  Row 0 'ok' 'OS' "$osName  /  build $($os.BuildNumber)  /  $($os.OSArchitecture)"
+
+  Pending 1 'CPU'
+  $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+  $cpuName = (($cpu.Name -replace '\(R\)|\(TM\)|CPU|\s+@.*$', '') -replace '\s+', ' ').Trim()
+  Row 1 'ok' 'CPU' "$cpuName  /  $($cpu.NumberOfCores)C $($cpu.NumberOfLogicalProcessors)T"
+
+  Pending 2 'Memory'
+  $memTotal = $os.TotalVisibleMemorySize / 1MB; $memFree = $os.FreePhysicalMemory / 1MB; $memUsed = 1 - $memFree / $memTotal
+  Row 2 $(if ($memFree -lt 1) { 'warn' } else { 'ok' }) 'Memory' ('{0:0.0} GB  /  {1:0.0} GB free' -f $memTotal, $memFree) $memUsed ('{0,3:0}%' -f ($memUsed * 100))
+
+  Pending 3 "Disk $env:SystemDrive"
+  $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$env:SystemDrive'"
+  $diskTotal = $disk.Size / 1GB; $diskFree = $disk.FreeSpace / 1GB; $diskUsed = 1 - $diskFree / $diskTotal
+  Row 3 $(if ($diskFree -lt 10) { 'warn' } else { 'ok' }) "Disk $env:SystemDrive" ('{0:0} GB  /  {1:0} GB free' -f $diskTotal, $diskFree) $diskUsed ('{0,3:0}%' -f ($diskUsed * 100))
+
+  Pending 4 'Account'
+  $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+  Row 4 'ok' 'Account' ("$env:USERNAME @ $env:COMPUTERNAME  /  " + $(if ($isAdmin) { 'administrator' } else { 'standard user' }))
+
+  # ================================ 4. Network ================================
+  Phase 4 'NETWORK'
+
+  Pending 5 'Internet'
+  $latency = Latency 'github.com'
+  if ($null -ne $latency) { Row 5 'ok' 'Internet' "github.com  /  $latency ms" } else { Row 5 'fail' 'Internet' 'github.com unreachable' }
+
+  Pending 6 'Download'
+  $mbps = $null
+  if ($null -ne $latency) { $mbps = SpeedTest 6 }
+  if ($null -eq $mbps) {
+    Row 6 'fail' 'Download' $(if ($null -eq $latency) { 'skipped (no internet)' } else { 'speed test failed' })
+  } else {
+    $rate = if ($mbps -ge 50) { 'fast' } elseif ($mbps -ge 10) { 'good' } else { 'slow' }
+    Row 6 $(if ($mbps -lt 5) { 'warn' } else { 'ok' }) 'Download' ('{0:0.0} Mbps' -f $mbps) (Gauge $mbps) $rate
   }
 
-  if ($gitName -and $gitEmail) {
-    if (HasCommand 'git') {
-      & git config --global user.name $gitName
-      & git config --global user.email $gitEmail
-      $summary += , @($(if ($LASTEXITCODE -eq 0) { 'ok' } else { 'fail' }), 'Identity', "$gitName <$gitEmail>")
-    } else { $summary += , @('fail', 'Identity', 'not saved - Git is not installed') }
+  Pending 7 'winget'
+  $winget = $null
+  if (Get-Command winget -ErrorAction SilentlyContinue) { $winget = (& winget --version 2>$null | Select-Object -First 1) }
+  if ($winget) { Row 7 'ok' 'winget' "$winget" } else { Row 7 'fail' 'winget' 'not found  /  install App Installer from Microsoft Store' }
+
+  # ================================ 5. Verdict ================================
+  Phase 5 'READY'
+  $issues = @()
+  if ($null -eq $latency) { $issues += 'no internet' }
+  if ($diskFree -lt 10) { $issues += 'low disk space' }
+  if (-not $winget) { $issues += 'winget missing' }
+  $note = 'Check only - no changes were made to this PC.'
+
+  if ($plain) {
+    Write-Host
+    if ($issues) { Write-Host ('Fix before installing: ' + ($issues -join ', ')) -f Yellow } else { Write-Host 'This PC is ready for installation.' -f Green }
+    Write-Host $note -f DarkGray
+  } else {
+    foreach ($g in .3, .6, .3, 0) { Put ((LogoText $L1 $g) + (LogoText $L2 $g)); Wait 40 }
+    Shine $Ls
+    if ($issues) { $pill = "   $DOT  ATTENTION   "; $bg = '180;83;9'; $msg = 'Fix before installing: ' + ($issues -join ', ') }
+    else { $pill = "   $DOT  READY   "; $bg = '22;163;74'; $msg = 'This PC is ready for installation.' }
+    Pill ($rowY + $pillDy) $pill $bg
+    SoundEnd (-not $issues)
+    if ($issues) { Put ((At (CenterX $msg.Length) ($rowY + $pillDy + 1)) + (Fg $WARN) + $msg) } else { Put (GradText $msg ($rowY + $pillDy + 1)) }
+    Put ((At (CenterX $note.Length) ($rowY + $pillDy + 2)) + (Fg $DIM) + $note)
   }
 
-  if ((HasCommand 'gh') -or (HasCommand 'git')) {
-    Section 'GITHUB' $sectionY
-    if (AskYesNo ($sectionY + 2) 'Sign in to GitHub now?') {
-      $signedIn = SignIn
-      RedrawHeader
-      $summary += , @($(if ($signedIn) { 'ok' } else { 'warn' }), 'GitHub', $(if ($signedIn) { 'signed in' } else { 'not signed in - you will be asked on your first git push' }))
-    } else { $summary += , @('warn', 'GitHub', 'skipped - you will be asked on your first git push') }
+  # ================================ 6-8. Setup ================================
+  $summary = @()
+  $canSetup = -not ($issues -contains 'no internet' -or $issues -contains 'winget missing')
+  if ($canSetup) {
+    Nap 1500
+    $sectionY = $top + $ruleDy
+    $rowY = $sectionY + 1
+
+    Phase 6 'SETUP'; Hint ''
+    Section 'SETUP' $sectionY
+    $chosen = @(ChooseTools $rowY)
+
+    $gitName = $null; $gitEmail = $null
+    if (($chosen | Where-Object { $_.Id -eq 'Git.Git' }) -or (HasCommand 'git')) {
+      Section 'GIT IDENTITY' $sectionY
+      $preName = ''; $preEmail = ''
+      if (HasCommand 'git') { $preName = [string](& git config --global user.name); $preEmail = [string](& git config --global user.email) }
+      $gitName = InputBox ($sectionY + 2) 'Your name' 'Shown on every commit you make' 'Please enter at least 2 characters.' $preName 'name'
+      if ($null -ne $gitName) { $gitEmail = InputBox ($sectionY + 7) 'Your email' 'Use the email of your GitHub account' "That doesn't look like an email address." $preEmail 'email' }
+    }
+
+    if ($chosen.Count) {
+      Phase 7 'INSTALL'
+      Section 'INSTALL' $sectionY
+      if (-not $plain) { Put ((At $rowX ($rowY + $chosen.Count + 1)) + (Fg $WARN) + '!' + (Fg $MUTED) + '  Windows may ask for permission - click Yes to continue.') }
+      for ($i = 0; $i -lt $chosen.Count; $i++) {
+        $ok = InstallTool $i $chosen[$i]
+        $summary += , @($(if ($ok) { 'ok' } else { 'fail' }), $chosen[$i].Label, $script:lastInstall)
+      }
+      RefreshPath   # new tools are on PATH for the rest of this session
+    }
+
+    if ($gitName -and $gitEmail) {
+      if (HasCommand 'git') {
+        & git config --global user.name $gitName
+        & git config --global user.email $gitEmail
+        $summary += , @($(if ($LASTEXITCODE -eq 0) { 'ok' } else { 'fail' }), 'Identity', "$gitName <$gitEmail>")
+      } else { $summary += , @('fail', 'Identity', 'not saved - Git is not installed') }
+    }
+
+    if ((HasCommand 'gh') -or (HasCommand 'git')) {
+      Section 'GITHUB' $sectionY
+      if (AskYesNo ($sectionY + 2) 'Sign in to GitHub now?') {
+        $signedIn = SignIn
+        RedrawHeader
+        $summary += , @($(if ($signedIn) { 'ok' } else { 'warn' }), 'GitHub', $(if ($signedIn) { 'signed in' } else { 'not signed in - you will be asked on your first git push' }))
+      } else { $summary += , @('warn', 'GitHub', 'skipped - you will be asked on your first git push') }
+    }
+
+    Phase 8 'DONE'
+    Section 'SUMMARY' $sectionY
+    if (-not $summary.Count) { $summary = , @('ok', 'Setup', 'nothing selected') }
+    for ($i = 0; $i -lt $summary.Count; $i++) { Row $i $summary[$i][0] $summary[$i][1] $summary[$i][2] }
+    $failed = @($summary | Where-Object { $_[0] -eq 'fail' }).Count
+    $pillY = $rowY + $summary.Count + 1
+    if ($plain) { Write-Host; Write-Host $(if ($failed) { 'Finished with errors.' } else { 'All set.' }) -f $(if ($failed) { 'Yellow' } else { 'Green' }) }
+    elseif ($failed) { Pill $pillY "   $DOT  FINISHED WITH ERRORS   " '180;83;9' }
+    else { Pill $pillY "   $DOT  ALL SET   " '22;163;74' }
   }
 
-  Phase 8 'DONE'
-  Section 'SUMMARY' $sectionY
-  if (-not $summary.Count) { $summary = , @('ok', 'Setup', 'nothing selected') }
-  for ($i = 0; $i -lt $summary.Count; $i++) { Row $i $summary[$i][0] $summary[$i][1] $summary[$i][2] }
-  $failed = @($summary | Where-Object { $_[0] -eq 'fail' }).Count
-  $pillY = $rowY + $summary.Count + 1
-  if ($plain) { Write-Host; Write-Host $(if ($failed) { 'Finished with errors.' } else { 'All set.' }) -f $(if ($failed) { 'Yellow' } else { 'Green' }) }
-  elseif ($failed) { Pill $pillY "   $DOT  FINISHED WITH ERRORS   " '180;83;9' }
-  else { Pill $pillY "   $DOT  ALL SET   " '22;163;74' }
+  # ================================ Exit ================================
+  try { [Console]::CursorVisible = $true } catch {}
+  for ($i = 15; $i -ge 0; $i--) {
+    if ($plain) { if ($i -eq 15) { Write-Host 'Press any key to exit' -f DarkGray } } else { Hint "press any key to exit ($i)" }
+    for ($j = 0; $j -lt 10; $j++) {
+      if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); $i = -1; break }
+      Start-Sleep -m 100; Clock
+    }
+  }
+} finally {
+  if (-not $plain) { Put ("$E[0m" + (At 0 ($h - 2))) }
+  try { [Console]::CursorVisible = $true } catch {}
+  [Console]::OutputEncoding = $oe
+  try { $mutex.ReleaseMutex() } catch {}
+  $mutex.Dispose()
 }
-
-# ================================ Exit ================================
-try { [Console]::CursorVisible = $true } catch {}
-for ($i = 15; $i -ge 0; $i--) {
-  if ($plain) { if ($i -eq 15) { Write-Host 'Press any key to exit' -f DarkGray } } else { Hint "press any key to exit ($i)" }
-  for ($j = 0; $j -lt 10; $j++) {
-    if ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true); $i = -1; break }
-    Start-Sleep -m 100; Clock
-  }
-}
-if (-not $plain) { Put ("$E[0m" + (At 0 ($h - 2))) }
-[Console]::OutputEncoding = $oe
