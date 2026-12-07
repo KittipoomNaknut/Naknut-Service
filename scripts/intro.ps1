@@ -349,12 +349,16 @@ function SpeedTest($i) {
 
 # ================================ Setup: choose tools, identity, install, sign-in ================================
 # Label is the short name used in result rows (11 columns)
+$SILENT = '--silent --disable-interactivity'
 $TOOLS = @(
-  @{ Name = 'Git';                Label = 'Git';        Id = 'Git.Git';                    Cmd = 'git';    Reg = '^Git( version|$)';               Desc = 'version control, needed for class' }
-  @{ Name = 'Visual Studio Code'; Label = 'VS Code';    Id = 'Microsoft.VisualStudioCode'; Cmd = 'code';   Reg = '^Microsoft Visual Studio Code'; Desc = 'code editor' }
-  @{ Name = 'Python 3.13';        Label = 'Python';     Id = 'Python.Python.3.13';         Cmd = 'python'; Reg = '^Python 3\.13\.';             Desc = 'Python language + pip' }
-  @{ Name = 'GitHub CLI';         Label = 'GitHub CLI'; Id = 'GitHub.cli';                 Cmd = 'gh';     Reg = '^GitHub CLI';                   Desc = 'GitHub from the terminal' }
-  @{ Name = 'Node.js LTS';        Label = 'Node.js';    Id = 'OpenJS.NodeJS.LTS';          Cmd = 'node';   Reg = '^Node\.js';                     Desc = 'JavaScript runtime + npm' }
+  @{ Name = 'Git';                Label = 'Git';        Id = 'Git.Git';                       Cmd = 'git';       Reg = '^Git( version|$)';               Args = $SILENT; Desc = 'version control, needed for class' }
+  @{ Name = 'Visual Studio Code'; Label = 'VS Code';    Id = 'Microsoft.VisualStudioCode';    Cmd = 'code';      Reg = '^Microsoft Visual Studio Code'; Args = $SILENT; Desc = 'code editor' }
+  @{ Name = 'Python 3.13';        Label = 'Python';     Id = 'Python.Python.3.13';            Cmd = 'python';    Reg = '^Python 3\.13\.';             Args = $SILENT; Desc = 'Python language + pip' }
+  @{ Name = 'GitHub CLI';         Label = 'GitHub CLI'; Id = 'GitHub.cli';                    Cmd = 'gh';        Reg = '^GitHub CLI';                   Args = $SILENT; Desc = 'GitHub from the terminal' }
+  @{ Name = 'Node.js LTS';        Label = 'Node.js';    Id = 'OpenJS.NodeJS.LTS';             Cmd = 'node';      Reg = '^Node\.js';                     Args = $SILENT; Desc = 'JavaScript runtime + npm' }
+  @{ Name = 'Docker Desktop';     Label = 'Docker';     Id = 'Docker.DockerDesktop';          Cmd = 'docker';    Reg = '^Docker Desktop';               Args = $SILENT; Desc = 'containers (WSL 2, needs a restart)' }
+  # Npcap (live capture) ships only inside the .exe setup and its license forbids a silent install, so the student clicks through it
+  @{ Name = 'Wireshark';          Label = 'Wireshark';  Id = 'WiresharkFoundation.Wireshark'; Cmd = 'wireshark'; Reg = '^Wireshark';                    Args = '--interactive --installer-type nullsoft'; Desc = 'packet analyzer (setup window opens)' }
 )
 $RESET = "$E[0m"; $ROW_BG = "$E[48;2;30;41;59m"; $SQUARE = [char]0x25A0
 $script:lastInstall = ''
@@ -531,7 +535,7 @@ function InstallTool($i, $tool) {
     return $true
   }
   $log = Join-Path $env:TEMP ('naknut-' + $tool.Id + '.log')
-  $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c winget install --id ' + $tool.Id + ' -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity > "' + $log + '" 2>&1')
+  $psi = New-Object Diagnostics.ProcessStartInfo 'cmd.exe', ('/c winget install --id ' + $tool.Id + ' -e --source winget ' + $tool.Args + ' --accept-package-agreements --accept-source-agreements > "' + $log + '" 2>&1')
   $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
   $proc = [Diagnostics.Process]::Start($psi)
   $sw = [Diagnostics.Stopwatch]::StartNew(); $k = 0
@@ -539,7 +543,7 @@ function InstallTool($i, $tool) {
   while (-not $proc.HasExited) {
     if (-not $plain) {
       $text = ReadShared $log; $frac = $null; $status = 'resolving...'
-      if ($text -match 'Starting package install') { $status = 'installing...' }
+      if ($text -match 'Starting package install') { $status = $(if ($tool.Args -match 'interactive') { 'follow the setup window' } else { 'installing...' }) }
       elseif ($text -match 'Downloading') {
         $status = 'downloading...'
         $m = [regex]::Matches($text, '([\d.]+)\s*(KB|MB|GB)\s*/\s*([\d.]+)\s*(KB|MB|GB)')
@@ -561,6 +565,56 @@ function InstallTool($i, $tool) {
   $script:lastInstall = $(if ($code -eq 0) { 'installed' } elseif ($ok) { 'already installed' } else { 'failed (exit 0x{0:X8}), log in %TEMP%' -f $code }) + '  ' + (Elapsed $sw.Elapsed)
   Row $i $(if ($ok) { 'ok' } else { 'fail' }) $tool.Label $script:lastInstall
   $ok
+}
+function Worst($a, $b) { $rank = @{ ok = 0; warn = 1; fail = 2 }; if ($rank[$b] -gt $rank[$a]) { $b } else { $a } }
+# Replace a tool's summary row with its configuration result (keeps the summary short enough for a 28-row window)
+function MergeSummary($label, $st, $text) {
+  for ($j = 0; $j -lt $script:summary.Count; $j++) {
+    if ($script:summary[$j][1] -eq $label) { $script:summary[$j] = @((Worst $script:summary[$j][0] $st), $label, $text); return }
+  }
+  $script:summary += , @($st, $label, $text)
+}
+function WslReady { try { $null = & wsl.exe --status 2>&1; $LASTEXITCODE -eq 0 } catch { $false } }
+function InDockerGroup {
+  $members = & net.exe localgroup docker-users 2>$null
+  [bool]($members | Where-Object { $_.Trim() -eq $env:USERNAME -or $_.Trim() -like "*\$env:USERNAME" })
+}
+# Docker needs virtualization, WSL 2 and the student in docker-users. Checks are read-only; each fix asks for UAC; nothing restarts on its own.
+function ConfigureDocker($i) {
+  $restart = $false
+  Pending $i 'VT-x/AMD-V'
+  $virt = (Get-CimInstance Win32_ComputerSystem).HypervisorPresent -or (Get-CimInstance Win32_Processor | Select-Object -First 1).VirtualizationFirmwareEnabled
+  Row $i $(if ($virt) { 'ok' } else { 'warn' }) 'VT-x/AMD-V' $(if ($virt) { 'enabled' } else { 'off - turn on virtualization in BIOS/UEFI' })
+
+  Pending ($i + 1) 'WSL 2'
+  $wsl = WslReady
+  if (-not $wsl) {
+    if (-not $plain) { Put ((At ($rowX + 14) ($rowY + $i + 1)) + (Fg $WARN) + 'installing - approve the Windows prompt'.PadRight(56)) }
+    try { $p = Start-Process wsl.exe -ArgumentList '--install', '--no-distribution' -Verb RunAs -Wait -PassThru; $wsl = $p.ExitCode -eq 0; $restart = $wsl } catch { $wsl = $false }
+  }
+  Row ($i + 1) $(if ($wsl) { 'ok' } else { 'fail' }) 'WSL 2' $(if ($restart) { 'installed - restart needed' } elseif ($wsl) { 'ready' } else { 'not installed - prompt declined or failed' })
+
+  Pending ($i + 2) 'Docker user'
+  $member = InDockerGroup; $added = $false
+  if (-not $member) {
+    try { $null = Start-Process net.exe -ArgumentList 'localgroup', 'docker-users', "$env:USERDOMAIN\$env:USERNAME", '/add' -Verb RunAs -Wait -PassThru -WindowStyle Hidden } catch {}
+    $member = InDockerGroup; $added = $member; if ($added) { $restart = $true }
+  }
+  Row ($i + 2) $(if ($member) { 'ok' } else { 'fail' }) 'Docker user' $(if ($added) { "$env:USERNAME added to docker-users - sign out to apply" } elseif ($member) { "$env:USERNAME is in docker-users" } else { 'not in docker-users - prompt declined or failed' })
+
+  $st = $(if (-not $wsl -or -not $member) { 'fail' } elseif (-not $virt) { 'warn' } else { 'ok' })
+  @{ St = $st; Restart = $restart }
+}
+# Live capture needs the Npcap driver; tshark -D lists the interfaces it can really capture on
+function ConfigureWireshark($i) {
+  Pending $i 'Npcap'
+  $npcap = [bool](Get-Service npcap -ErrorAction SilentlyContinue)
+  Row $i $(if ($npcap) { 'ok' } else { 'fail' }) 'Npcap' $(if ($npcap) { 'capture driver installed' } else { 'missing - reinstall Wireshark and keep Install Npcap ticked' })
+  Pending ($i + 1) 'Capture'
+  $tshark = Join-Path $env:ProgramFiles 'Wireshark\tshark.exe'; $n = 0
+  if ($npcap -and (Test-Path $tshark)) { $n = @(& $tshark -D 2>$null | Where-Object { $_ -match 'NPF_' }).Count }
+  Row ($i + 1) $(if ($n) { 'ok' } else { 'fail' }) 'Capture' $(if ($n) { "$n interfaces ready" } else { 'no capture interfaces' })
+  @{ St = $(if ($n) { 'ok' } else { 'fail' }); Restart = $false }
 }
 # Hands the console to the sign-in flow (browser + one-time code); gh when installed, else Git Credential Manager
 function SignIn {
@@ -816,6 +870,26 @@ try {
       RefreshPath   # new tools are on PATH for the rest of this session
     }
 
+    # Runs whenever the tool is present, so a setup that was quit half-way is finished on the next run
+    $restartNeeded = $false
+    $docker = IsInstalled ($TOOLS | Where-Object { $_.Id -eq 'Docker.DockerDesktop' })
+    $wireshark = IsInstalled ($TOOLS | Where-Object { $_.Id -eq 'WiresharkFoundation.Wireshark' })
+    if ($docker -or $wireshark) {
+      Phase 7 'CONFIGURE'
+      Section 'CONFIGURE' $sectionY
+      $r = 0
+      if ($docker) {
+        $res = ConfigureDocker $r; $r += 3
+        if ($res.Restart) { $restartNeeded = $true }
+        MergeSummary 'Docker' $res.St $(if ($res.St -eq 'fail') { 'setup incomplete - see CONFIGURE' } elseif ($res.Restart) { 'ready after you restart Windows' } else { 'ready - open Docker Desktop' })
+      }
+      if ($wireshark) {
+        $res = ConfigureWireshark $r
+        MergeSummary 'Wireshark' $res.St $(if ($res.St -eq 'ok') { 'live capture ready' } else { 'no live capture - Npcap missing' })
+      }
+      Nap 1500
+    }
+
     if ($gitName -and $gitEmail) {
       if (HasCommand 'git') {
         & git config --global user.name $gitName
@@ -839,9 +913,14 @@ try {
     for ($i = 0; $i -lt $summary.Count; $i++) { Row $i $summary[$i][0] $summary[$i][1] $summary[$i][2] }
     $failed = @($summary | Where-Object { $_[0] -eq 'fail' }).Count
     $pillY = $rowY + $summary.Count + 1
-    if ($plain) { Write-Host; Write-Host $(if ($failed) { 'Finished with errors.' } else { 'All set.' }) -f $(if ($failed) { 'Yellow' } else { 'Green' }) }
-    elseif ($failed) { Pill $pillY "   $DOT  FINISHED WITH ERRORS   " '180;83;9' }
-    else { Pill $pillY "   $DOT  ALL SET   " '22;163;74' }
+    if ($failed) { $text = 'FINISHED WITH ERRORS'; $bg = '180;83;9' }
+    elseif ($restartNeeded) { $text = 'RESTART TO FINISH'; $bg = '180;83;9' }
+    else { $text = 'ALL SET'; $bg = '22;163;74' }
+    if ($plain) { Write-Host; Write-Host $text -f $(if ($failed -or $restartNeeded) { 'Yellow' } else { 'Green' }) } else { Pill $pillY "   $DOT  $text   " $bg }
+    if ($restartNeeded) {
+      $msg = 'Restart Windows to finish - nothing restarts on its own.'
+      if ($plain) { Write-Host $msg -f Yellow } else { Put ((At (CenterX $msg.Length) ($pillY + 1)) + (Fg $WARN) + $msg) }
+    }
   }
 
   # ================================ Exit ================================
